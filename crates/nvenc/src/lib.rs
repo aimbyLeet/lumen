@@ -458,8 +458,12 @@ impl Encoder {
     }
 
     /// Changes the bitrate of a CBR / VBR / capped session in place (no IDR):
-    /// average and maximum rate become `bps`; the VBV keeps its length in frames.
-    pub fn set_bitrate(&mut self, bps: u32) -> Result<()> {
+    /// average and maximum rate become `bps`; the VBV keeps its length in
+    /// frames, counted at `vbv_bps`. A capped session passes its cap there:
+    /// the nominal rate goes up to 2.2× the cap on easy content, and a VBV
+    /// counted from it let one frame (an IDR, a sudden change) grow to
+    /// 1 MB at 4K under a 100 Mbit/s cap (a VPN client, 2026-12-04).
+    pub fn set_bitrate(&mut self, bps: u32, vbv_bps: u32) -> Result<()> {
         let rc = &mut self.config.rcParams;
         rc.averageBitRate = bps;
         rc.maxBitRate = bps;
@@ -467,7 +471,8 @@ impl Encoder {
             RateControl::CappedQuality { vbv_frames, .. } => vbv_frames.max(1),
             _ => 1,
         };
-        rc.vbvBufferSize = (u64::from(bps) / u64::from(self.cfg.fps.max(1))) as u32 * vbv_frames;
+        rc.vbvBufferSize =
+            (u64::from(vbv_bps) / u64::from(self.cfg.fps.max(1))) as u32 * vbv_frames;
         rc.vbvInitialDelay = rc.vbvBufferSize;
         let mut params: sys::NV_ENC_RECONFIGURE_PARAMS = unsafe { std::mem::zeroed() };
         params.version = sys::NV_ENC_RECONFIGURE_PARAMS_VER;

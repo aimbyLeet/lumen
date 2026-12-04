@@ -70,6 +70,12 @@ impl CapController {
         self.nominal_bps as u32
     }
 
+    /// The cap now, bit/s: what the encoder's VBV is counted from (the
+    /// nominal rate goes well above it on easy content).
+    pub fn cap_bps(&self) -> u32 {
+        self.cap_bps as u32
+    }
+
     pub fn on_frame(&mut self, bytes: usize, avg_qp: u32) {
         self.bytes += bytes as u64;
         self.qp_sum += u64::from(avg_qp);
@@ -162,6 +168,15 @@ mod tests {
         }
         let cut = c.poll(t0 + Duration::from_millis(120)).expect("early cut");
         assert!(cut < 40_000_000 / 2 + 1_000_000, "{cut}");
+    }
+
+    #[test]
+    fn the_cap_follows_set_cap_while_the_nominal_rate_runs_above_it() {
+        let (mut c, _) = simulate(0.1, 1e9, 50);
+        assert_eq!(c.cap_bps(), 40_000_000);
+        assert!(c.nominal_bps() > c.cap_bps());
+        c.set_cap(20_000_000, Instant::now());
+        assert_eq!(c.cap_bps(), 20_000_000);
     }
 
     #[test]

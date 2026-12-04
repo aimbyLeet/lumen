@@ -43,8 +43,10 @@ pub(super) struct Encode {
     pub(super) encoder: Encoder,
     pub(super) input: InputHandle,
     pub(super) static_map: Option<StaticQpMap>,
-    /// What this encoder is set to now, bit/s (follows `SessionRate`).
+    /// What this encoder is set to now, bit/s (follows `SessionRate`), and
+    /// the cap its VBV is counted from.
     pub(super) encoder_bps: u32,
+    pub(super) vbv_bps: u32,
 }
 
 /// What goes out: the packetizer (FEC) and the pacer lane.
@@ -108,7 +110,9 @@ impl Worker {
         )?;
         // Numbered and sealed as they leave the pacer (the session's sender).
         packetizer.defer_seq();
+        // As `Setup::rate_control` opened it: nominal = cap, VBV from the cap.
         let encoder_bps = shared.rate.nominal_bps();
+        let vbv_bps = shared.rate.cap_bps();
         Ok(Worker {
             stream,
             shared,
@@ -119,6 +123,7 @@ impl Worker {
                 input,
                 static_map,
                 encoder_bps,
+                vbv_bps,
             },
             wire: Wire {
                 packetizer,
@@ -380,10 +385,11 @@ impl Worker {
     fn steer_rate(&mut self, qp: u32) -> Result<()> {
         let rate = &self.shared.rate;
         rate.on_frame(self.au.len(), qp);
-        let bps = rate.nominal_bps();
-        if bps != 0 && bps != self.encode.encoder_bps {
-            self.encode.encoder.set_bitrate(bps)?;
+        let (bps, cap) = (rate.nominal_bps(), rate.cap_bps());
+        if bps != 0 && (bps, cap) != (self.encode.encoder_bps, self.encode.vbv_bps) {
+            self.encode.encoder.set_bitrate(bps, cap)?;
             self.encode.encoder_bps = bps;
+            self.encode.vbv_bps = cap;
         }
         Ok(())
     }

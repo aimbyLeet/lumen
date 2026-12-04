@@ -765,7 +765,7 @@ fn steer_cap(
         };
         c.on_frame(info.size, qp);
         if let Some(bps) = c.poll(Instant::now()) {
-            encoder.set_bitrate(bps)?;
+            encoder.set_bitrate(bps, c.cap_bps())?;
         }
     }
     Ok(())
