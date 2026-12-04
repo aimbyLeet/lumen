@@ -27,6 +27,12 @@ pub(crate) const REF_FRAMES: u32 = 16;
 /// loss. A 4K frame at the cap's VBV (≈ 625 KB at 100 Mbit/s) takes ≈ 85 ms
 /// at the slowest pacing (60 Mbit/s), so one big frame alone does not skip.
 const MAX_QUEUE_DELAY: Duration = Duration::from_millis(100);
+/// After an IDR, a request that would need another one is ignored this long
+/// (plus the pacer's queue delay) unless the client already has that IDR: it
+/// is still on its way, and the client repeats its request every 150 ms. A
+/// VPN client at RTT 110 ms got 14 IDRs of ~1 MB in 4 s for one loss
+/// (2026-12-04): each one queued behind the others.
+const IDR_HOLD: Duration = Duration::from_millis(300);
 /// A hidden stream looks at its commands this often.
 const HIDDEN_NAP: Duration = Duration::from_millis(20);
 
@@ -73,6 +79,8 @@ pub(super) struct Clock {
 pub(super) struct Refresh {
     pub(super) force_idr: bool,
     pub(super) last_idr: Option<u32>,
+    /// When `last_idr` was sent.
+    pub(super) idr_at: Option<Instant>,
     /// The next frame starts a recovery; the last frame that did.
     pub(super) recover_next: bool,
     pub(super) last_recovery: Option<u32>,
@@ -145,6 +153,7 @@ impl Worker {
             refresh: Refresh {
                 force_idr: true,
                 last_idr: None,
+                idr_at: None,
                 recover_next: false,
                 last_recovery: None,
             },
@@ -198,7 +207,9 @@ impl Worker {
             // An IDR sent after the lost frame is already on its way: the
             // client keeps repeating the request until it arrives. If that
             // IDR is lost too, the client reports a newer lost frame.
-            Cmd::Keyframe { frame } if self.refresh.last_idr.is_some_and(|k| k > frame) => {
+            Cmd::Keyframe { frame }
+                if self.refresh.last_idr.is_some_and(|k| k > frame) || self.idr_in_flight(None) =>
+            {
                 self.win.lock().unwrap().ignored_requests += 1;
             }
             Cmd::Keyframe { frame } => {
@@ -227,11 +238,28 @@ impl Worker {
         }
     }
 
+    /// Whether the last IDR may still be on its way to a client whose newest
+    /// whole frame is `last_good` (`None`: it does not say).
+    fn idr_in_flight(&self, last_good: Option<u32>) -> bool {
+        let r = &self.refresh;
+        let sent = r.last_idr.zip(r.idr_at);
+        idr_in_flight(
+            sent,
+            last_good,
+            Instant::now(),
+            IDR_HOLD + self.shared.out.queue_delay(),
+        )
+    }
+
     /// The client lost frame `lost`; `last_good` is its newest whole one.
     /// Frames `last_good`+1 ..= `frame`-1 are suspect there: invalidated, the
     /// next frame references an older one — or an IDR, if out of reach.
     fn recover(&mut self, last_good: u32, lost: u32, frame: u32) {
         if last_good >= frame || frame - last_good > REF_FRAMES {
+            if self.idr_in_flight(Some(last_good)) {
+                self.win.lock().unwrap().ignored_requests += 1;
+                return;
+            }
             self.say(format_args!(
                 "recovery: frame {last_good} is out of the reference buffer (now {frame}), sending an IDR"
             ));
@@ -311,6 +339,7 @@ impl Worker {
         self.steer_rate(qp)?;
         if enc.is_keyframe {
             self.refresh.last_idr = Some(self.frame);
+            self.refresh.idr_at = Some(Instant::now());
         }
         if recovery {
             self.refresh.last_recovery = Some(self.frame);
@@ -415,5 +444,40 @@ impl Worker {
             self.encode.vbv_bps = cap;
         }
         Ok(())
+    }
+}
+
+/// Whether IDR `sent` (its frame, when it was sent) may still be on its way
+/// `hold` after it, to a client whose newest whole frame is `last_good`.
+fn idr_in_flight(
+    sent: Option<(u32, Instant)>,
+    last_good: Option<u32>,
+    now: Instant,
+    hold: Duration,
+) -> bool {
+    sent.is_some_and(|(frame, at)| {
+        last_good.is_none_or(|g| g < frame) && now.saturating_duration_since(at) < hold
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_idr_is_in_flight_until_the_client_has_it_or_the_hold_ends() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let hold = ms(300);
+        assert!(!idr_in_flight(None, Some(5), t0, hold));
+        let sent = Some((100, t0));
+        // The client has not got it yet.
+        assert!(idr_in_flight(sent, Some(80), t0 + ms(200), hold));
+        assert!(idr_in_flight(sent, None, t0 + ms(299), hold));
+        // It has it: a newer loss is a new one.
+        assert!(!idr_in_flight(sent, Some(100), t0 + ms(50), hold));
+        assert!(!idr_in_flight(sent, Some(120), t0 + ms(50), hold));
+        // Lost on the way: the client repeats, the next request gets one.
+        assert!(!idr_in_flight(sent, Some(80), t0 + ms(300), hold));
     }
 }
