@@ -78,6 +78,10 @@ impl Session<'_> {
                 w.recoveries,
                 w.ignored_requests,
             );
+            let line = match w.skipped {
+                0 => line,
+                n => format!("{line}, {n} frames skipped (pacer queue too long)"),
+            };
             let line = match w.map_delta {
                 Some(d) => format!(
                     "{line}, QP map: moving +{d} on {:.1} % of blocks",

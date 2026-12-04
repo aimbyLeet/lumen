@@ -20,6 +20,13 @@ use crate::source::Source;
 
 /// Encoder reference buffer: how far back a recovery can reach (266 ms at 60 fps).
 pub(crate) const REF_FRAMES: u32 = 16;
+/// A frame is not encoded while the pacer's queue takes longer than this to
+/// leave: the link is slower than the video, frames would wait there for
+/// seconds (and their losses ask for IDRs that wait behind them). Frame
+/// numbers go on without a gap: the client sees a lower frame rate, not a
+/// loss. A 4K frame at the cap's VBV (≈ 625 KB at 100 Mbit/s) takes ≈ 85 ms
+/// at the slowest pacing (60 Mbit/s), so one big frame alone does not skip.
+const MAX_QUEUE_DELAY: Duration = Duration::from_millis(100);
 /// A hidden stream looks at its commands this often.
 const HIDDEN_NAP: Duration = Duration::from_millis(20);
 
@@ -242,11 +249,23 @@ impl Worker {
         }
     }
 
-    /// Waits for the next frame's slot, then captures, encodes and sends it.
+    /// Waits for the next frame's slot, then captures, encodes and sends it
+    /// (unless the pacer's queue is too long: `MAX_QUEUE_DELAY`).
     fn frame(&mut self, screen: &mut Screen) -> Result<()> {
         let captured = self.capture(screen)?;
         let capture_us = wall_clock_us();
         self.send_pointer(screen)?;
+        if self.shared.out.queue_delay() > MAX_QUEUE_DELAY {
+            // The image and its changes (the QP map's) wait for the next slot;
+            // a pending IDR or recovery stays pending.
+            {
+                let mut w = self.win.lock().unwrap();
+                w.skipped += 1;
+                w.captured += u32::from(captured);
+            }
+            self.next_slot();
+            return Ok(());
+        }
 
         // The map for this frame, from what changed since the last one.
         let mut map = None;
@@ -297,11 +316,15 @@ impl Worker {
             self.refresh.last_recovery = Some(self.frame);
         }
         self.frame += 1;
+        self.next_slot();
+        Ok(())
+    }
+
+    fn next_slot(&mut self) {
         self.clock.next_tick += self.clock.interval;
         if Instant::now() > self.clock.next_tick + self.clock.interval {
             self.clock.next_tick = Instant::now(); // fell behind: don't burst to catch up
         }
-        Ok(())
     }
 
     /// The next frame's image, at its slot; whether it is a new one. The

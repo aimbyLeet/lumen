@@ -149,6 +149,13 @@ impl Pacer {
         self.queued_bytes
     }
 
+    /// How long what is queued takes to leave at the current rate: the delay
+    /// a frame queued now waits before its first datagram goes out.
+    pub fn queue_delay(&self) -> Duration {
+        let ns = self.queued_bytes as u128 * 8 * NANO / u128::from(self.rate_bps);
+        Duration::from_nanos(ns.min(u128::from(u64::MAX)) as u64)
+    }
+
     /// Tokens needed to release a packet of `len` bytes.
     fn cost(&self, len: usize) -> u128 {
         (len as u128 * 8 * NANO).min(self.cap)
@@ -225,6 +232,28 @@ mod tests {
         assert!(diff <= Duration::from_micros(96));
         assert_eq!(p.queued_packets(), 0);
         assert!(p.next_release(now).is_none());
+    }
+
+    #[test]
+    fn queue_delay_follows_bytes_and_rate() {
+        let mut p = Pacer::new(PacerConfig {
+            rate_bps: 60_000_000,
+            burst_bytes: 12_000,
+        });
+        assert_eq!(p.queue_delay(), Duration::ZERO);
+        // 750 KB at 60 Mbit/s: 100 ms.
+        for i in 0..625 {
+            p.push(pkt(i, 1200));
+        }
+        assert_eq!(p.queue_delay(), Duration::from_millis(100));
+        p.set_rate(120_000_000);
+        assert_eq!(p.queue_delay(), Duration::from_millis(50));
+        let mut now = Instant::now();
+        while let Some(t) = p.next_release(now) {
+            p.poll(t).unwrap();
+            now = t;
+        }
+        assert_eq!(p.queue_delay(), Duration::ZERO);
     }
 
     #[test]

@@ -42,6 +42,8 @@ pub(crate) struct Window {
     pub(crate) max_frame: usize,
     pub(crate) qp_sum: u64,
     pub(crate) ignored_requests: u32,
+    /// Slots without a frame: the pacer's queue was too long (`MAX_QUEUE_DELAY`).
+    pub(crate) skipped: u32,
     /// The QP map's delta of moving blocks at the last frame (no map: none),
     /// and the share of moving blocks summed over the frames.
     pub(crate) map_delta: Option<i8>,

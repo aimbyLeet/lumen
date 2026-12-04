@@ -1,6 +1,7 @@
 //! Background sender: frame datagrams go through a [`Pacer`], control
 //! datagrams bypass it and leave immediately.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -57,6 +58,8 @@ pub struct SenderStats {
 pub struct PacedSender {
     tx: Option<Sender<Msg>>,
     stats: Arc<Mutex<SenderStats>>,
+    /// The pacer's [`Pacer::queue_delay`], µs, as of the sender's last look.
+    queue_delay_us: Arc<AtomicU64>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -64,14 +67,16 @@ impl PacedSender {
     pub fn new(link: UdpLink, cfg: PacerConfig) -> Self {
         let (tx, rx) = mpsc::channel();
         let stats = Arc::new(Mutex::new(SenderStats::default()));
-        let st = stats.clone();
+        let queue_delay_us = Arc::new(AtomicU64::new(0));
+        let (st, qd) = (stats.clone(), queue_delay_us.clone());
         let thread = thread::Builder::new()
             .name("paced-sender".into())
-            .spawn(move || run(link, cfg, rx, st))
+            .spawn(move || run(link, cfg, rx, st, qd))
             .expect("spawn paced-sender");
         PacedSender {
             tx: Some(tx),
             stats,
+            queue_delay_us,
             thread: Some(thread),
         }
     }
@@ -89,7 +94,15 @@ impl PacedSender {
 
     /// A handle for another thread to queue frames (as `send_paced_stream`).
     pub fn paced_sender(&self) -> PacedHandle {
-        PacedHandle(self.tx.clone())
+        PacedHandle {
+            tx: self.tx.clone(),
+            queue_delay_us: self.queue_delay_us.clone(),
+        }
+    }
+
+    /// How long frame data queued now waits before it starts to leave.
+    pub fn queue_delay(&self) -> Duration {
+        Duration::from_micros(self.queue_delay_us.load(Ordering::Relaxed))
     }
 
     /// Sends a control datagram ahead of any queued frame data.
@@ -134,20 +147,28 @@ impl PacedSender {
 /// Queues frames on a [`PacedSender`] from another thread (a monitor's
 /// encoder); does nothing once the sender is gone.
 #[derive(Clone)]
-pub struct PacedHandle(Option<Sender<Msg>>);
+pub struct PacedHandle {
+    tx: Option<Sender<Msg>>,
+    queue_delay_us: Arc<AtomicU64>,
+}
 
 impl PacedHandle {
     pub fn send_paced_stream(&self, stream: u8, datagrams: Vec<Vec<u8>>) {
-        if let Some(tx) = &self.0 {
+        if let Some(tx) = &self.tx {
             let _ = tx.send(Msg::Paced(stream, datagrams));
         }
     }
 
     /// Ahead of the queue (control datagrams, cursor).
     pub fn send_now(&self, datagram: Vec<u8>) {
-        if let Some(tx) = &self.0 {
+        if let Some(tx) = &self.tx {
             let _ = tx.send(Msg::Now(datagram));
         }
+    }
+
+    /// As [`PacedSender::queue_delay`].
+    pub fn queue_delay(&self) -> Duration {
+        Duration::from_micros(self.queue_delay_us.load(Ordering::Relaxed))
     }
 }
 
@@ -174,7 +195,13 @@ impl Drop for PacedSender {
     }
 }
 
-fn run(link: UdpLink, cfg: PacerConfig, rx: Receiver<Msg>, stats: Arc<Mutex<SenderStats>>) {
+fn run(
+    link: UdpLink,
+    cfg: PacerConfig,
+    rx: Receiver<Msg>,
+    stats: Arc<Mutex<SenderStats>>,
+    queue_delay_us: Arc<AtomicU64>,
+) {
     // What was asked for: the bucket follows from it.
     let mut asked = cfg;
     let mut pacer = Pacer::new(bucket(asked));
@@ -234,6 +261,10 @@ fn run(link: UdpLink, cfg: PacerConfig, rx: Receiver<Msg>, stats: Arc<Mutex<Send
         }
         local.queued = pacer.queued_packets();
         *stats.lock().unwrap() = local;
+        queue_delay_us.store(
+            pacer.queue_delay().as_micros().min(u128::from(u64::MAX)) as u64,
+            Ordering::Relaxed,
+        );
 
         match pacer.next_release(now) {
             // Idle: block until there is something to send.
