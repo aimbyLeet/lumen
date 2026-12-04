@@ -308,7 +308,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "audio"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "opus-sys",
  "windows",
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "capture"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "gpu-convert",
@@ -677,7 +677,7 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "color"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "rayon",
  "serde",
@@ -928,7 +928,7 @@ dependencies = [
 
 [[package]]
 name = "decoder"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "color",
@@ -1014,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "protocol",
  "ring",
@@ -1693,7 +1693,7 @@ dependencies = [
 
 [[package]]
 name = "gpu-convert"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "color",
@@ -2088,7 +2088,7 @@ dependencies = [
 
 [[package]]
 name = "input"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "protocol",
@@ -2421,7 +2421,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "lumen-bench"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "capture",
@@ -2435,7 +2435,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-client"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "audio",
@@ -2458,7 +2458,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-client-app"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "desktop",
@@ -2475,7 +2475,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-compare"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "capture",
@@ -2488,7 +2488,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-decode"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2500,7 +2500,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-host"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "audio",
@@ -2522,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-host-app"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "capture",
  "desktop",
@@ -2538,7 +2538,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-netsim"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2549,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-patterns"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2558,7 +2558,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-server"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "blake2",
@@ -2768,21 +2768,21 @@ dependencies = [
 
 [[package]]
 name = "nvdec-sys"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "libloading 0.9.0",
 ]
 
 [[package]]
 name = "nvenc"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "nvenc-sys",
 ]
 
 [[package]]
 name = "nvenc-sys"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "libloading 0.9.0",
 ]
@@ -3024,7 +3024,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "opus-sys"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "cc",
 ]
@@ -3336,7 +3336,7 @@ dependencies = [
 
 [[package]]
 name = "protocol"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "ring",
 ]
@@ -4001,7 +4001,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "signal"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "protocol",
  "ring",
@@ -4881,7 +4881,7 @@ dependencies = [
 
 [[package]]
 name = "transport"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "blake2",
  "chacha20poly1305",
@@ -5028,7 +5028,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "vdd"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "serde",
  "serde_json",

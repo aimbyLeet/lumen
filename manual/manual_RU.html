@@ -161,13 +161,13 @@
 <p>Скачайте <code>lumen-server-&lt;версия&gt;.tar.gz</code> с
 <a href="https://github.com/aimbyLeet/lumen/releases">GitHub Releases</a> и положите его в <code>/tmp</code> на
 сервере: через <code>scp</code>, как ниже, или любым SFTP-клиентом (WinSCP, FileZilla).</p>
-<pre><code>scp lumen-server-0.9.0.tar.gz root@203.0.113.10:/tmp/</code></pre>
+<pre><code>scp lumen-server-0.9.1.tar.gz root@203.0.113.10:/tmp/</code></pre>
 
 <h3 id="qs-run">Шаг 2. Распаковать и запустить скрипт</h3>
 <p>В терминале сервера:</p>
 <pre><code>cd /tmp
-tar xzf lumen-server-0.9.0.tar.gz
-sudo bash lumen-server-0.9.0/install.sh</code></pre>
+tar xzf lumen-server-0.9.1.tar.gz
+sudo bash lumen-server-0.9.1/install.sh</code></pre>
 <p>Скрипт говорит на языке системы (обычно английском); <code>--lang ru</code> или <code>--lang en</code> задаёт язык
 явно.</p>
 
@@ -194,7 +194,7 @@ sudo bash lumen-server-0.9.0/install.sh</code></pre>
 
 <h3 id="qs-after">Шаг 4. Проверить и прибрать</h3>
 <pre><code>sudo /opt/lumen-server/install.sh --mode status
-rm -rf /tmp/lumen-server-0.9.0 /tmp/lumen-server-0.9.0.tar.gz</code></pre>
+rm -rf /tmp/lumen-server-0.9.1 /tmp/lumen-server-0.9.1.tar.gz</code></pre>
 <p>«Состояние» показывает версию, работает ли контейнер, адреса, срок сертификата (или отпечаток) и конец журнала.
 Архив больше не нужен: скрипт скопировал себя в <code>/opt/lumen-server</code>. Дальше — админка
 (<a href="#admin">раздел 7</a>), хост (<a href="#host">раздел 8</a>) и клиент (<a href="#client">раздел 9</a>) или сразу
@@ -723,9 +723,9 @@ Windows. Установка новой версии поверх без этой
 
 <h2 id="many">11. Установка на много машин</h2>
 <p>Установщик работает без вопросов:</p>
-<pre><code>lumen-setup-0.9.0.exe /VERYSILENT /SUPPRESSMSGBOXES /ALLUSERS /TYPE=host
-lumen-setup-0.9.0.exe /VERYSILENT /SUPPRESSMSGBOXES /ALLUSERS /TYPE=host /TASKS="desktopicon,vdd"
-lumen-setup-0.9.0.exe /VERYSILENT /SUPPRESSMSGBOXES /TYPE=client</code></pre>
+<pre><code>lumen-setup-0.9.1.exe /VERYSILENT /SUPPRESSMSGBOXES /ALLUSERS /TYPE=host
+lumen-setup-0.9.1.exe /VERYSILENT /SUPPRESSMSGBOXES /ALLUSERS /TYPE=host /TASKS="desktopicon,vdd"
+lumen-setup-0.9.1.exe /VERYSILENT /SUPPRESSMSGBOXES /TYPE=client</code></pre>
 <ul>
   <li>Хост — от администратора и обязательно с <code>/ALLUSERS</code>; вторая строка добавляет драйвер Lumen VDD
   (<a href="#monitors">8.4</a>; <code>/TASKS="vdd"</code> — без ярлыка на рабочем столе). Нужна ли перезагрузка, код
@@ -816,8 +816,8 @@ Releases</a>), и не давайте к нему доступ посторон�
 <h3 id="maint-update">14.2. Обновление</h3>
 <p>Загрузите архив новой версии, распакуйте и выберите «Обновить» (при установленном сервере он предлагается по
 умолчанию):</p>
-<pre><code>cd /tmp &amp;&amp; tar xzf lumen-server-0.9.0.tar.gz
-sudo bash lumen-server-0.9.0/install.sh --mode update</code></pre>
+<pre><code>cd /tmp &amp;&amp; tar xzf lumen-server-0.9.1.tar.gz
+sudo bash lumen-server-0.9.1/install.sh --mode update</code></pre>
 <p>База, настройки и ключ (отпечаток) остаются прежними; обновляются образ, страница загрузки и установщик, который
 сервер раздаёт программам, старые образы удаляются. Перед установкой версии старее установленной скрипт спросит. Дальше
 программы обновятся сами (<a href="#updates">раздел 13</a>). Сервер, поставленный вручную по старой инструкции (архив
