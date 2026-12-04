@@ -40,7 +40,8 @@ of the work — read it too; it overrides this file where they differ.
   codes, the words live in `web/client/src/errors.ts`. The client draws the cursor. Languages: English and Russian
   (globe button).
 - **Quality:** 30/60 fps and a bitrate cap (Auto or 10…100 Mbit/s), set by the client and the admin; the cap is static,
-  no automatic degradation. Losses → RFI instead of IDR. NVENC P1; static content → QP map.
+  no automatic degradation (except the latency bound: frame slots are skipped while the pacer queue is over 100 ms).
+  Losses → RFI instead of IDR. NVENC P1; static content → QP map.
 - **Versions:** one version for the whole project (`Cargo.toml` workspace); a client connects only to a host of the
   same version. Auto-update from the user's server; a client has one server.
 - **Release — 2 files:** `dist\lumen-setup-<version>.exe` and `dist\lumen-server-<version>.tar.gz` (build after the

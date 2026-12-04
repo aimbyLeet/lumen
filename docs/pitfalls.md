@@ -49,6 +49,14 @@ a topic index is in `CLAUDE.md`. A new trap goes here, briefly: symptom, cause, 
   the client repeats the request every 150 ms). A 4K IDR ≈ 1.2 MB ≈ 1000+ packets — with losses ≥ 20 % and 15 % FEC it
   does not get through at all (outside the target links; parity is at most 15 %, see "FEC is chosen by the client"). Now IDR is sent only at start and when
   RFI is impossible; with the cap it is limited by the VBV (103–212 KiB) and "develops" to QP 16 in ≈ 25 frames.
+  The VBV is counted from the **cap**, not from the nominal rate (`set_bitrate(bps, vbv_bps)`): the controller raises the
+  nominal rate up to 2.2× the cap on easy content, and a VBV counted from it let an IDR grow to ~1 MB at 4K (0.9.0, a
+  user's VPN client). After an IDR, requests that need another one are held for 300 ms + the pacer's queue delay
+  (`IDR_HOLD`) unless the client's `last_good` shows it already has it: an RTT of 110 ms with a long queue gave 14 IDRs
+  in 4 s for one loss.
+- The host's pacer queue is bounded in time, not in size: a stream skips a frame slot while the queue takes over 100 ms
+  to leave (`MAX_QUEUE_DELAY`, see decisions — "Bad network"). Unbounded, a link slower than the video built a queue of
+  10k datagrams (1–4 s latency), the client's `no picture` timeout (3 s) fired and it reconnected every ~6 s.
 - Loss recovery — RFI (`RequestRecovery`): DPB 16, the client feeds nothing into the decoder until the `RECOVERY`
   frame. NVENC intra refresh (Pascal) does not recover the stream deterministically — do not return to it without
   a new measurement. ffmpeg stops decoding after a skipped reference frame — test loss only on NVDEC.

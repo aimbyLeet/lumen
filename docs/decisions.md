@@ -209,6 +209,10 @@ with its date. UI strings are quoted in their English form.
 - **Bad network — the user's choice** (decided 2026-11-04, stage 7 cancelled): no automatic degradation
   of the frame rate (or bitrate); the frame rate (30/60) and the bitrate cap are chosen by the client's user within what the
   admin set.
+  **Exception — the latency bound** (decided 2026-12-04, 0.9.1): while the host's pacer queue takes longer than 100 ms to
+  leave (the link is slower than the video), the host skips frame slots (no gap in frame numbers: the client sees fewer
+  frames, not a loss). Without it the queue grew to seconds and the client reconnected with "no picture" (a user's VPN
+  link of 60–90 Mbit/s at 4096×2160). The frame rate and the cap themselves do not change.
 - **Static refinement — the QP map** (stage 6, decided 2026-11-04): blocks unchanged for half a
   second are refined to QP 10, moving ones are encoded as before (QP 16, the delta adapts to the encoder's base QP);
   change regions — from DDA. On by default, `--static-qp off` turns it off.
