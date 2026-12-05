@@ -432,6 +432,7 @@ impl<'a> Session<'a> {
             sender,
             dumps,
             win_start: now,
+            sent_at_start: transport::SenderStats::default(),
             deadline,
             monitors: Monitors {
                 monitors_msg: ControlMessage::Bye,

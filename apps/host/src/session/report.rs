@@ -48,6 +48,8 @@ impl Session<'_> {
         }
         let secs = self.win_start.elapsed().as_secs_f64();
         let s = self.sender.stats();
+        let pacer = PacerSecond::new(&self.sent_at_start, &s, secs);
+        self.sent_at_start = s;
         let mut wins: Vec<Window> = self.streams.iter().map(Stream::take_window).collect();
         let one_shown = self.monitors.shown.count_ones() == 1;
         let stats = host_stats(
@@ -91,14 +93,85 @@ impl Session<'_> {
             };
             if i == 0 {
                 println!(
-                    "{line}, sent {} pkts ({} queued, {} errors)",
-                    s.datagrams, s.queued, s.send_errors
+                    "{line}, sent {} pkts ({} queued, {} errors){}",
+                    s.datagrams,
+                    s.queued,
+                    s.send_errors,
+                    pacer.sent_note()
                 );
             } else {
                 println!("monitor {}: {line}", i + 1);
             }
         }
+        if let Some(behind) = pacer.behind_note() {
+            println!("{behind}");
+        }
         self.win_start = Instant::now();
+    }
+}
+
+/// The paced sender over the last second.
+struct PacerSecond {
+    /// Frame data sent, Mbit/s.
+    out_mbps: f64,
+    /// What the pace allowed while frame data waited, Mbit/s.
+    owed_mbps: f64,
+    /// The pace at the end of the second, Mbit/s.
+    rate_mbps: f64,
+    /// Wake-ups for a release by how late they were (`transport::WAKE_LATE_BOUNDS_MS`).
+    wake_late: [u64; transport::WAKE_LATE_BUCKETS],
+}
+
+impl PacerSecond {
+    fn new(before: &transport::SenderStats, now: &transport::SenderStats, secs: f64) -> Self {
+        let secs = secs.max(1e-3);
+        let mut wake_late = [0; transport::WAKE_LATE_BUCKETS];
+        for (i, w) in wake_late.iter_mut().enumerate() {
+            *w = now.wake_late[i].saturating_sub(before.wake_late[i]);
+        }
+        PacerSecond {
+            out_mbps: now.paced_bytes.saturating_sub(before.paced_bytes) as f64 * 8.0 / secs / 1e6,
+            owed_mbps: now.owed_bits.saturating_sub(before.owed_bits) as f64 / secs / 1e6,
+            rate_mbps: now.rate_bps as f64 / 1e6,
+            wake_late,
+        }
+    }
+
+    /// For the second's line: what left of what the pace allowed (only when
+    /// frame data waited in the queue).
+    fn sent_note(&self) -> String {
+        if self.owed_mbps < 0.05 {
+            return String::new();
+        }
+        format!(
+            ", paced {:.1} of {:.1} Mbit/s allowed",
+            self.out_mbps, self.owed_mbps
+        )
+    }
+
+    /// A line of its own when the sender sent less than half of what its pace
+    /// allowed while frames waited: it woke too late (the host short of CPU
+    /// time), the network has nothing to do with it.
+    fn behind_note(&self) -> Option<String> {
+        // Below 1 Mbit of owed pace, a queue that came and went.
+        if self.owed_mbps < 1.0 || self.out_mbps >= self.owed_mbps * 0.5 {
+            return None;
+        }
+        let wakes: u64 = self.wake_late.iter().sum();
+        // Late by more than 4 ms: the buckets past the 4 ms bound.
+        let over4: u64 = self.wake_late[3..].iter().sum();
+        let latest = match self.wake_late.iter().rposition(|&n| n > 0) {
+            Some(i) if i + 1 == transport::WAKE_LATE_BUCKETS => format!(
+                "over {} ms",
+                transport::WAKE_LATE_BOUNDS_MS[transport::WAKE_LATE_BUCKETS - 2]
+            ),
+            Some(i) => format!("up to {} ms", transport::WAKE_LATE_BOUNDS_MS[i]),
+            None => "-".to_owned(),
+        };
+        Some(format!(
+            "pacer behind its pace: sent {:.1} of {:.1} Mbit/s allowed while frames waited (pace {:.0} Mbit/s); wake-ups late over 4 ms: {over4} of {wakes}, the latest {latest}",
+            self.out_mbps, self.owed_mbps, self.rate_mbps
+        ))
     }
 }
 
@@ -145,6 +218,49 @@ mod tests {
             frames,
             ..Window::default()
         }
+    }
+
+    fn sent(paced_bytes: u64, owed_bits: u64, wake_late: [u64; 6]) -> transport::SenderStats {
+        transport::SenderStats {
+            paced_bytes,
+            owed_bits,
+            rate_bps: 60_000_000,
+            wake_late,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn pacer_behind_only_when_it_sent_under_half_its_pace() {
+        let zero = transport::SenderStats::default();
+        // The log of 2026-12-04: 60 Mbit/s allowed, ~8.6 left.
+        let slow = PacerSecond::new(
+            &zero,
+            &sent(1_075_000, 60_000_000, [10, 5, 0, 30, 80, 2]),
+            1.0,
+        );
+        let line = slow.behind_note().expect("behind");
+        assert!(line.contains("sent 8.6 of 60.0 Mbit/s"), "{line}");
+        assert!(
+            line.contains("over 4 ms: 112 of 127, the latest over 16 ms"),
+            "{line}"
+        );
+        assert_eq!(slow.sent_note(), ", paced 8.6 of 60.0 Mbit/s allowed");
+        // Kept up.
+        let fine = PacerSecond::new(
+            &zero,
+            &sent(7_000_000, 60_000_000, [500, 0, 0, 0, 0, 0]),
+            1.0,
+        );
+        assert_eq!(fine.behind_note(), None);
+        // Nothing waited: nothing to say.
+        let idle = PacerSecond::new(&zero, &sent(1000, 0, [0; 6]), 1.0);
+        assert_eq!(idle.behind_note(), None);
+        assert_eq!(idle.sent_note(), "");
+        // Differences of the counters, not their totals.
+        let before = sent(1_000_000, 60_000_000, [10, 0, 0, 0, 0, 0]);
+        let after = sent(8_000_000, 120_000_000, [20, 0, 0, 0, 0, 0]);
+        assert_eq!(PacerSecond::new(&before, &after, 1.0).behind_note(), None);
     }
 
     #[test]

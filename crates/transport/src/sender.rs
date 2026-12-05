@@ -53,6 +53,31 @@ pub struct SenderStats {
     pub send_errors: u64,
     /// Datagrams still waiting in the pacer at the last update.
     pub queued: usize,
+    /// Bytes of frame data (paced) sent.
+    pub paced_bytes: u64,
+    /// Bits the pace allowed while frame data waited (the rate times the time
+    /// the queue was not empty): `paced_bytes * 8` far below it means the
+    /// sender could not keep up with its own pace (it woke too late), not the
+    /// network.
+    pub owed_bits: u64,
+    /// The pace now, bit/s.
+    pub rate_bps: u64,
+    /// How late the sender woke for a release it slept for, counted by
+    /// [`WAKE_LATE_BOUNDS_MS`]: `[i]` — later than bound `i - 1`, not later
+    /// than bound `i` (the last: later than the last bound).
+    pub wake_late: [u64; WAKE_LATE_BUCKETS],
+}
+
+/// Upper bounds (ms) of the [`SenderStats::wake_late`] buckets but the last.
+pub const WAKE_LATE_BOUNDS_MS: [u64; WAKE_LATE_BUCKETS - 1] = [1, 2, 4, 8, 16];
+pub const WAKE_LATE_BUCKETS: usize = 6;
+
+fn wake_late_bucket(late: Duration) -> usize {
+    let ms = late.as_micros();
+    WAKE_LATE_BOUNDS_MS
+        .iter()
+        .position(|&b| ms <= u128::from(b) * 1000)
+        .unwrap_or(WAKE_LATE_BUCKETS - 1)
 }
 
 pub struct PacedSender {
@@ -243,6 +268,10 @@ fn run(
         pacer.set_rate_at(now, b.rate_bps);
         pacer.set_burst_at(now, b.burst_bytes);
     };
+    // Frame data waited since `.0` at rate `.1` (bit/s): the pace owes it.
+    let mut busy: Option<(Instant, u64)> = None;
+    // The release the sender last slept for.
+    let mut due: Option<Instant> = None;
     loop {
         loop {
             match rx.try_recv() {
@@ -253,12 +282,26 @@ fn run(
             }
         }
         let now = Instant::now();
+        if let Some((since, rate)) = busy.take() {
+            let ns = now.saturating_duration_since(since).as_nanos();
+            local.owed_bits += (u128::from(rate) * ns / 1_000_000_000) as u64;
+        }
+        if let Some(t) = due.take()
+            && now >= t
+        {
+            local.wake_late[wake_late_bucket(now - t)] += 1;
+        }
         while let Some(mut d) = pacer.poll(now) {
             if let Some(f) = seal.as_mut() {
                 f(&mut d);
             }
+            local.paced_bytes += d.len() as u64;
             send(&d, &mut local);
         }
+        if pacer.queued_packets() > 0 {
+            busy = Some((now, pacer.rate_bps()));
+        }
+        local.rate_bps = pacer.rate_bps();
         local.queued = pacer.queued_packets();
         *stats.lock().unwrap() = local;
         queue_delay_us.store(
@@ -273,7 +316,10 @@ fn run(
                 Ok(m) => handle(m, &mut pacer, &mut asked, &mut local, &mut seal),
             },
             // Wakes up to an OS tick late; the bucket holds what it earns meanwhile.
-            Some(t) => thread::sleep(t.saturating_duration_since(Instant::now()).min(NAP)),
+            Some(t) => {
+                due = Some(t);
+                thread::sleep(t.saturating_duration_since(Instant::now()).min(NAP));
+            }
         }
     }
 }

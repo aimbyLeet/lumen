@@ -93,6 +93,8 @@ struct Session<'a> {
     /// 1 to the path, monitor `n` + 1 to `<path>.<n>`).
     dumps: Vec<Option<BufWriter<File>>>,
     win_start: Instant,
+    /// The sender's numbers at `win_start`: the second's ones are the difference.
+    sent_at_start: transport::SenderStats,
     deadline: Option<Instant>,
     /// The monitors told to the client, the ones it shows, and the question
     /// when there is none.

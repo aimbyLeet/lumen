@@ -45,7 +45,10 @@ pub use rng::Rng;
 pub use secure::{
     Initiator, Opener, PublicKey, Responder, Sealer, SecureError, SessionKeys, StaticKey,
 };
-pub use sender::{NowSender, PacedHandle, PacedSender, SealPaced, SenderStats};
+pub use sender::{
+    NowSender, PacedHandle, PacedSender, SealPaced, SenderStats, WAKE_LATE_BOUNDS_MS,
+    WAKE_LATE_BUCKETS,
+};
 pub use seq::SeqCounter;
 pub use stats::{RECENT_SAMPLES, percentile, push_recent};
 pub use token::HostToken;

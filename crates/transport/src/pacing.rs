@@ -141,6 +141,11 @@ impl Pacer {
         self.tokens = self.tokens.min(self.cap);
     }
 
+    /// The rate, bit/s.
+    pub fn rate_bps(&self) -> u64 {
+        self.rate_bps
+    }
+
     pub fn queued_packets(&self) -> usize {
         self.queued_packets
     }
