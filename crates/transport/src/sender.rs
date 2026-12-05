@@ -13,6 +13,10 @@ use crate::pacing::{Pacer, PacerConfig};
 /// Longest sleep between looks at the channel; channel waits are avoided
 /// because their timeouts follow the coarse system tick on Windows.
 const NAP: Duration = Duration::from_millis(1);
+/// The most of a late wake-up the pacer makes up for ([`Pacer::catch_up`]):
+/// a Windows tick and some. More is a host too busy to keep any pace; a
+/// make-up burst of 20 ms is 375 kB at 150 Mbit/s.
+const CATCH_UP: Duration = Duration::from_millis(20);
 /// How late a short sleep wakes: Windows wakes a sleeping thread on its timer's
 /// 0.5 ms tick (asking for 100-450 µs here woke 230-680 µs late, p50).
 const OS_TICK: Duration = Duration::from_micros(600);
@@ -290,6 +294,7 @@ fn run(
             && now >= t
         {
             local.wake_late[wake_late_bucket(now - t)] += 1;
+            pacer.catch_up(t, now, CATCH_UP);
         }
         while let Some(mut d) = pacer.poll(now) {
             if let Some(f) = seal.as_mut() {

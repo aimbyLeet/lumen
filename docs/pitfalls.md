@@ -33,6 +33,8 @@ a topic index is in `CLAUDE.md`. A new trap goes here, briefly: symptom, cause, 
   p50). Precise waits — `transport::sleep_until`, but it **spins** for the last 1.5 ms: it is not in the host's hot path
   (measured on synthetic 4K60: host 33 % of a core → 7.8 %). The paced sender sleeps until the next
   burst, and the pacing bucket is no smaller than what the pace accumulates per tick (0.6 ms: at 150 Mbit/s bursts ≈ 14 KB instead of 8);
+  a late wake-up is made up for (`Pacer::catch_up`, up to 20 ms, only while packets wait: with every core busy the
+  bucket alone left 20 % of the pace, with it 100 %, `transport/tests/load.rs`);
   the host waits for the frame start with a regular sleep (`source.rs`, `nap_until`). Tests and the emulator — `sleep_until`.
 - `thread::sleep` may **never wake up**: it waits on a high-resolution timer (`IRTimer`) without a
   limit, and on one client machine such a timer did not fire — the audio thread fell asleep for 2 ms forever, audio

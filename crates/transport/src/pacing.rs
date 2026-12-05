@@ -97,7 +97,30 @@ impl Pacer {
         self.turn = (lane + 1) % self.lanes.len();
         self.queued_bytes -= p.len();
         self.queued_packets -= 1;
+        if self.queued_packets == 0 {
+            // What `catch_up` gave above the bucket is for the backlog only.
+            self.tokens = self.tokens.min(self.cap);
+        }
         Some(p)
+    }
+
+    /// For a caller that slept until `due` (the head's [`next_release`]) and
+    /// woke at `now`: what the rate earned meanwhile, up to `max_late` of it,
+    /// counts even above the bucket's capacity while packets wait, so a late
+    /// wake-up does not cost rate (a bucket of 8 KiB and wake-ups 8 ms late
+    /// left 1/7 of 60 Mbit/s, 2026-12-04). The excess goes when the queue
+    /// empties. Nothing happens with an empty queue or `now <= due`.
+    ///
+    /// [`next_release`]: Self::next_release
+    pub fn catch_up(&mut self, due: Instant, now: Instant, max_late: Duration) {
+        if self.queued_packets == 0 || now <= due {
+            return;
+        }
+        self.refill(due);
+        let at = self.last.unwrap_or(due);
+        let late = now.saturating_duration_since(at).min(max_late);
+        self.tokens += self.rate_bps as u128 * late.as_nanos();
+        self.last = Some(at.max(now));
     }
 
     /// When the head packet becomes releasable; `now` if it already is.
@@ -173,7 +196,9 @@ impl Pacer {
             Some(last) => {
                 let at = now.max(last);
                 let dt = (at - last).as_nanos();
-                ((self.tokens + self.rate_bps as u128 * dt).min(self.cap), at)
+                // Above the capacity (`catch_up`) the tokens only go down.
+                let cap = self.cap.max(self.tokens);
+                ((self.tokens + self.rate_bps as u128 * dt).min(cap), at)
             }
         }
     }
@@ -188,6 +213,105 @@ impl Pacer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_wake_up_costs_no_rate() {
+        // 60 Mbit/s, bursts of 8 KiB, 1200-byte packets: 7.5 kB a ms.
+        let mut p = Pacer::new(PacerConfig {
+            rate_bps: 60_000_000,
+            burst_bytes: 8 << 10,
+        });
+        for i in 0..200 {
+            p.push(pkt(i, 1200));
+        }
+        let t0 = Instant::now();
+        let mut n = 0;
+        while p.poll(t0).is_some() {
+            n += 1;
+        }
+        assert_eq!(n, 6, "the full bucket");
+        let due = p.next_release(t0).unwrap();
+        // Woke 10 ms late: what 10 ms earn (75 kB = 62.5 packets) leaves now.
+        let now = due + Duration::from_millis(10);
+        p.catch_up(due, now, Duration::from_millis(20));
+        let mut late = 0;
+        while p.poll(now).is_some() {
+            late += 1;
+        }
+        assert_eq!(late, 63, "the head's tokens at `due` + 10 ms of rate");
+        // Without it: one bucket.
+        let mut q = Pacer::new(PacerConfig {
+            rate_bps: 60_000_000,
+            burst_bytes: 8 << 10,
+        });
+        for i in 0..200 {
+            q.push(pkt(i, 1200));
+        }
+        while q.poll(t0).is_some() {}
+        let mut plain = 0;
+        while q.poll(now).is_some() {
+            plain += 1;
+        }
+        assert_eq!(plain, 6);
+        // At most `max_late` counts.
+        let due = p.next_release(now).unwrap();
+        let now = due + Duration::from_millis(100);
+        p.catch_up(due, now, Duration::from_millis(20));
+        let mut capped = 0;
+        while p.poll(now).is_some() {
+            capped += 1;
+        }
+        assert_eq!(
+            capped, 126,
+            "20 ms of rate (125 packets) + the head's tokens"
+        );
+    }
+
+    #[test]
+    fn caught_up_tokens_go_when_the_queue_empties() {
+        let mut p = Pacer::new(PacerConfig {
+            rate_bps: 60_000_000,
+            burst_bytes: 8 << 10,
+        });
+        for i in 0..10 {
+            p.push(pkt(i, 1200));
+        }
+        let t0 = Instant::now();
+        while p.poll(t0).is_some() {}
+        let due = p.next_release(t0).unwrap();
+        let now = due + Duration::from_millis(20);
+        p.catch_up(due, now, Duration::from_millis(20));
+        while p.poll(now).is_some() {}
+        assert_eq!(p.queued_packets(), 0);
+        // A frame after a pause leaves as from a full bucket, no more.
+        let later = now + Duration::from_secs(1);
+        for i in 0..100 {
+            p.push(pkt(i, 1200));
+        }
+        let mut n = 0;
+        while p.poll(later).is_some() {
+            n += 1;
+        }
+        assert_eq!(n, 6);
+        // And `catch_up` with nothing queued does nothing.
+        let mut e = Pacer::new(PacerConfig {
+            rate_bps: 60_000_000,
+            burst_bytes: 8 << 10,
+        });
+        e.catch_up(
+            t0,
+            t0 + Duration::from_millis(20),
+            Duration::from_millis(20),
+        );
+        for i in 0..100 {
+            e.push(pkt(i, 1200));
+        }
+        let mut m = 0;
+        while e.poll(t0 + Duration::from_millis(20)).is_some() {
+            m += 1;
+        }
+        assert_eq!(m, 6);
+    }
 
     fn pkt(i: u32, len: usize) -> Vec<u8> {
         let mut p = vec![0u8; len];
