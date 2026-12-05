@@ -164,6 +164,11 @@ impl Pacer {
         self.tokens = self.tokens.min(self.cap);
     }
 
+    /// Bits the bucket holds at `now`: what may leave at once.
+    pub fn available_bits(&self, now: Instant) -> u64 {
+        (self.projected(now).0 / NANO).min(u128::from(u64::MAX)) as u64
+    }
+
     /// The rate, bit/s.
     pub fn rate_bps(&self) -> u64 {
         self.rate_bps

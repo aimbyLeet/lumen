@@ -59,8 +59,9 @@ pub struct SenderStats {
     pub queued: usize,
     /// Bytes of frame data (paced) sent.
     pub paced_bytes: u64,
-    /// Bits the pace allowed while frame data waited (the rate times the time
-    /// the queue was not empty): `paced_bytes * 8` far below it means the
+    /// Bits the pace allowed while frame data waited (the full bucket when
+    /// data came to an empty queue, then the rate times the time the queue
+    /// was not empty): `paced_bytes * 8` far below it means the
     /// sender could not keep up with its own pace (it woke too late), not the
     /// network.
     pub owed_bits: u64,
@@ -299,9 +300,14 @@ fn run(
             }
         }
         let now = Instant::now();
-        if let Some((since, rate)) = busy.take() {
-            let ns = now.saturating_duration_since(since).as_nanos();
-            local.owed_bits += (u128::from(rate) * ns / 1_000_000_000) as u64;
+        match busy.take() {
+            Some((since, rate)) => {
+                let ns = now.saturating_duration_since(since).as_nanos();
+                local.owed_bits += (u128::from(rate) * ns / 1_000_000_000) as u64;
+            }
+            // Frame data after an empty queue: the bucket's content may leave at once.
+            None if pacer.queued_packets() > 0 => local.owed_bits += pacer.available_bits(now),
+            None => {}
         }
         if let Some(t) = due.take()
             && now >= t
