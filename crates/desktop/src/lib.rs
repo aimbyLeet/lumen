@@ -22,6 +22,8 @@ pub mod net;
 #[cfg(any(windows, lumen_check))]
 pub mod netpath;
 #[cfg(any(windows, lumen_check))]
+pub mod priority;
+#[cfg(any(windows, lumen_check))]
 pub mod secret;
 #[cfg(any(windows, lumen_check))]
 pub mod update;

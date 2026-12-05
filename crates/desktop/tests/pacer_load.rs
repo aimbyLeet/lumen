@@ -1,6 +1,9 @@
 //! The paced sender while every core is busy (the host at 100 % CPU, 2026-12-04:
-//! it sent ~9 of 60 Mbit/s and the picture went black). Ignored: it loads every
-//! core for seconds. Run: `cargo test -p transport --test load -- --ignored --nocapture`.
+//! it sent ~9 of 60 Mbit/s and the picture went black), at normal priority and
+//! as the host runs it (`desktop::priority::time_critical_thread`). Ignored: it
+//! loads every core for seconds.
+//! Run: `cargo test --release -p desktop --test pacer_load -- --ignored --nocapture`.
+#![cfg(windows)]
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
@@ -24,7 +27,7 @@ fn pair() -> (UdpLink, UdpLink) {
 
 /// Sends with a queue that never empties for `secs`, `burners` threads
 /// spinning meanwhile; the share of the pace that left.
-fn run(burners: usize, secs: f64) -> f64 {
+fn run(burners: usize, secs: f64, critical: bool) -> f64 {
     const RATE: u64 = 60_000_000;
     let (a, b) = pair();
     let stop = Arc::new(AtomicBool::new(false));
@@ -52,11 +55,16 @@ fn run(burners: usize, secs: f64) -> f64 {
         .collect();
     thread::sleep(Duration::from_millis(200));
     // As the client asks at 60 Mbit/s: bursts of 8 KiB.
-    let sender = PacedSender::new(
+    let sender = PacedSender::with_thread_init(
         a,
         PacerConfig {
             rate_bps: RATE,
             burst_bytes: 8 << 10,
+        },
+        move || {
+            if critical {
+                assert!(desktop::priority::time_critical_thread());
+            }
         },
     );
     // More than the pace sends in `secs`: the queue stays full.
@@ -73,10 +81,10 @@ fn run(burners: usize, secs: f64) -> f64 {
     }
     rx.join().unwrap();
     drop(sender);
-    report(burners, wall, &s0, &s1)
+    report(burners, critical, wall, &s0, &s1)
 }
 
-fn report(burners: usize, wall: f64, s0: &SenderStats, s1: &SenderStats) -> f64 {
+fn report(burners: usize, critical: bool, wall: f64, s0: &SenderStats, s1: &SenderStats) -> f64 {
     let out = (s1.paced_bytes - s0.paced_bytes) as f64 * 8.0;
     let owed = (s1.owed_bits - s0.owed_bits) as f64;
     let late: Vec<u64> = (0..s1.wake_late.len())
@@ -84,7 +92,12 @@ fn report(burners: usize, wall: f64, s0: &SenderStats, s1: &SenderStats) -> f64 
         .collect();
     let share = out / owed.max(1.0);
     println!(
-        "{burners:>2} burners: paced {:.1} Mbit/s of {:.1} allowed ({:.0} %); wake-ups late by ms (bounds {:?}, last: more): {late:?}",
+        "{burners:>2} burners, {}: paced {:.1} Mbit/s of {:.1} allowed ({:.0} %); wake-ups late by ms (bounds {:?}, last: more): {late:?}",
+        if critical {
+            "time-critical"
+        } else {
+            "normal priority"
+        },
         out / wall / 1e6,
         owed / wall / 1e6,
         share * 100.0,
@@ -97,18 +110,19 @@ fn report(burners: usize, wall: f64, s0: &SenderStats, s1: &SenderStats) -> f64 
 #[ignore = "loads every core for seconds"]
 fn the_pace_holds_with_every_core_busy() {
     let cores = thread::available_parallelism().map_or(4, |n| n.get());
-    let idle = run(0, 3.0);
-    let busy = run(cores, 3.0);
-    let over = run(cores * 2, 3.0);
-    assert!(idle >= 0.9, "idle: {:.0} % of the pace", idle * 100.0);
+    let mut worst = 1.0f64;
+    for critical in [false, true] {
+        for burners in [0, cores, cores * 2] {
+            let share = run(burners, 3.0, critical);
+            if critical {
+                worst = worst.min(share);
+            }
+        }
+    }
+    // As the host runs it.
     assert!(
-        busy >= 0.9,
-        "every core busy: {:.0} % of the pace",
-        busy * 100.0
-    );
-    assert!(
-        over >= 0.9,
-        "twice the cores busy: {:.0} % of the pace",
-        over * 100.0
+        worst >= 0.9,
+        "time-critical: {:.0} % of the pace",
+        worst * 100.0
     );
 }

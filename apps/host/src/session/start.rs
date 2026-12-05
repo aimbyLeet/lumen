@@ -298,11 +298,16 @@ fn paced_sender(
     seq: &SeqCounter,
     sealer: &SharedSealer,
 ) -> PacedSender {
-    let sender = PacedSender::new(
+    let sender = PacedSender::with_thread_init(
         link,
         PacerConfig {
             rate_bps,
             burst_bytes,
+        },
+        || {
+            if !desktop::priority::time_critical_thread() {
+                println!("pacer: could not raise the sender thread's priority");
+            }
         },
     );
     let (seq, sealer) = (seq.clone(), sealer.clone());

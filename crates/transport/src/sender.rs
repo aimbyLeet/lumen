@@ -94,13 +94,26 @@ pub struct PacedSender {
 
 impl PacedSender {
     pub fn new(link: UdpLink, cfg: PacerConfig) -> Self {
+        Self::with_thread_init(link, cfg, || {})
+    }
+
+    /// As [`new`](Self::new); `init` runs first on the sender's thread (the
+    /// host raises its priority there: this crate does not know Windows).
+    pub fn with_thread_init(
+        link: UdpLink,
+        cfg: PacerConfig,
+        init: impl FnOnce() + Send + 'static,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
         let stats = Arc::new(Mutex::new(SenderStats::default()));
         let queue_delay_us = Arc::new(AtomicU64::new(0));
         let (st, qd) = (stats.clone(), queue_delay_us.clone());
         let thread = thread::Builder::new()
             .name("paced-sender".into())
-            .spawn(move || run(link, cfg, rx, st, qd))
+            .spawn(move || {
+                init();
+                run(link, cfg, rx, st, qd)
+            })
             .expect("spawn paced-sender");
         PacedSender {
             tx: Some(tx),

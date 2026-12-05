@@ -142,6 +142,10 @@ impl LockAfter {
 
 pub(crate) fn run(args: Args) -> Result<()> {
     capture::init_process();
+    // Above the user's programs: at 100 % CPU the host must still keep pace.
+    if let Err(e) = desktop::priority::streaming_process() {
+        println!("priority: {e}");
+    }
     let key_file = key_path(&args.key);
     let (key, created) = StaticKey::load_or_create(&key_file)?;
     if created {
