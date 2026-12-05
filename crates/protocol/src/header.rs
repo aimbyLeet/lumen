@@ -35,7 +35,9 @@ pub const MAGIC: [u8; 2] = *b"LM";
 /// v12: `keep_unlocked` in `Hello` (the host does not lock Windows after the session).
 /// v13: a host without monitors: `MonitorWanted` / `MonitorChoice`, `NoMonitors`.
 /// v14: `Purpose::Download { batch }` (a folder's files are one row).
-pub const PROTOCOL_VERSION: u8 = 14;
+/// v15: `HostStats::paced_pct` (the client keeps its pacing while the host's
+/// sender is behind its own pace).
+pub const PROTOCOL_VERSION: u8 = 15;
 /// Video streams a session can carry (monitors of the host).
 pub const MAX_STREAMS: u8 = 4;
 pub const HEADER_LEN: usize = 20;

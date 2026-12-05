@@ -95,6 +95,15 @@ impl LinkTuner {
         Some(ControlMessage::SetFec { parity_permille: p })
     }
 
+    /// The host's last second (`HostStats`).
+    pub fn on_host_stats(&mut self, s: &protocol::HostStats, now: Instant) {
+        if s.paced_pct < pace::HOST_BEHIND_PCT
+            && let Some(a) = self.auto_pace.as_mut()
+        {
+            a.host_behind(now);
+        }
+    }
+
     /// Once a second: what to ask the host for (repeated: the messages are unacknowledged).
     pub fn tick(&mut self, now: Instant) -> Vec<ControlMessage> {
         let mut out = Vec::new();
@@ -102,7 +111,11 @@ impl LinkTuner {
             (Pacing::Fixed(rate, burst), _) => Some((rate, burst)),
             (Pacing::Auto, Some(a)) => {
                 let old = a.kbps();
-                if let Some((kbps, why)) = a.tick(now) {
+                let change = a.tick(now).unwrap_or_else(|note| {
+                    println!("{note}");
+                    None
+                });
+                if let Some((kbps, why)) = change {
                     println!(
                         "pacing {:.0} -> {:.0} Mbit/s ({why})",
                         f64::from(old) / 1000.0,

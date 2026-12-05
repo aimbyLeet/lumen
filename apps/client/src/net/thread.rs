@@ -344,7 +344,11 @@ impl NetLoop {
                 self.shared.stop.store(true, Ordering::Relaxed);
             }
             ControlMessage::InputAck { last } => self.input.ack(last, Instant::now()),
-            ControlMessage::HostStats(s) => self.c.host = Some((s, Instant::now())),
+            ControlMessage::HostStats(s) => {
+                let now = Instant::now();
+                self.tuner.on_host_stats(&s, now);
+                self.c.host = Some((s, now));
+            }
             ControlMessage::File { id, msg } => {
                 for m in self.share.file_in.accept(id, msg) {
                     if let Some(f) = &self.share.files {

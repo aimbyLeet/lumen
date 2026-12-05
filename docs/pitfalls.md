@@ -110,6 +110,8 @@ a topic index is in `CLAUDE.md`. A new trap goes here, briefly: symptom, cause, 
   once a second; `--pace auto|host|<Mbit/s>,<KB>`): start at 150 Mbit/s with 8 KB bursts; packets within frames arrive
   slower than 0.85 of the pace (a bottleneck on the path) — pace = 0.9 × arrival rate; ≥ 2 frames with loss bursts (≥ 3 in a row)
   within a second — × 0.85; 10 s clean — +10 %, at most 150; at least 60. A host without the client's request — also 150 / 8 KB.
+  Slow arrival does not lower the pace while the host reports its sender behind its own pace (`HostStats::paced_pct` < 70 %,
+  held 2 s, protocol v15): a host at 100 % CPU sent 9 of 60 Mbit/s, the client took it for the path and went to the floor.
   The actual burst is no smaller than what the pace accumulates per sleep tick (see `thread::sleep` above): at 150 Mbit/s ≈ 14 KB.
   Through WG (one minute each, interleaved): 150 (bursts 13–15 KB) — 4 runs, 2.3 loss bursts/min, 7 frames
   lost; 100 (7–9 KB) — 4 runs, 2.0/min, 11 frames; 120 — 2 runs, 2.6/min, 3 frames: the difference is within the link noise

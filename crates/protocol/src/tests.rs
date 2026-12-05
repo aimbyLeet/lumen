@@ -197,6 +197,7 @@ fn all_messages() -> Vec<ControlMessage> {
             encode_p50_us: 2_600,
             encode_max_us: 3_550,
             queued: 18,
+            paced_pct: 64,
         }),
         ControlMessage::CursorPosition {
             x: 100,

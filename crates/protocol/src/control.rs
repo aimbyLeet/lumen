@@ -203,6 +203,16 @@ pub struct HostStats {
     pub encode_max_us: u32,
     /// Datagrams waiting in the host's pacer at the end of the second.
     pub queued: u32,
+    /// Of what the host's pace allowed while frames waited, the share its
+    /// sender got out, % (at most 100); [`HostStats::PACED_IDLE`]: too little
+    /// waited to tell. Low: the host is short of CPU time, so frames arriving
+    /// slowly say nothing about the path.
+    pub paced_pct: u8,
+}
+
+impl HostStats {
+    /// `paced_pct`: too little waited to tell.
+    pub const PACED_IDLE: u8 = u8::MAX;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -491,6 +501,7 @@ impl ControlMessage {
                 out.put_u32(s.encode_p50_us);
                 out.put_u32(s.encode_max_us);
                 out.put_u32(s.queued);
+                out.put_u8(s.paced_pct);
             }
             ControlMessage::File { id, ref msg } => {
                 out.put_u8(tag::FILE);
@@ -634,6 +645,7 @@ impl ControlMessage {
                 encode_p50_us: r.u32()?,
                 encode_max_us: r.u32()?,
                 queued: r.u32()?,
+                paced_pct: r.u8()?,
             }),
             tag::FILE => ControlMessage::File {
                 id: r.u32()?,

@@ -59,6 +59,7 @@ impl Session<'_> {
             self.ceiling.cap_bps,
             &self.shared.rate,
             s.queued,
+            pacer.paced_pct(),
         );
         self.send_control(&ControlMessage::HostStats(stats));
         let nominal = self.shared.rate.nominal_bps();
@@ -110,6 +111,10 @@ impl Session<'_> {
     }
 }
 
+/// Below this much owed pace in a second (Mbit/s), a queue that came and
+/// went: nothing to tell about the sender.
+const OWED_TO_TELL_MBPS: f64 = 1.0;
+
 /// The paced sender over the last second.
 struct PacerSecond {
     /// Frame data sent, Mbit/s.
@@ -137,6 +142,14 @@ impl PacerSecond {
         }
     }
 
+    /// For the client (`HostStats::paced_pct`): the share of the pace that left.
+    fn paced_pct(&self) -> u8 {
+        if self.owed_mbps < OWED_TO_TELL_MBPS {
+            return HostStats::PACED_IDLE;
+        }
+        (100.0 * self.out_mbps / self.owed_mbps).round().min(100.0) as u8
+    }
+
     /// For the second's line: what left of what the pace allowed (only when
     /// frame data waited in the queue).
     fn sent_note(&self) -> String {
@@ -153,8 +166,7 @@ impl PacerSecond {
     /// allowed while frames waited: it woke too late (the host short of CPU
     /// time), the network has nothing to do with it.
     fn behind_note(&self) -> Option<String> {
-        // Below 1 Mbit of owed pace, a queue that came and went.
-        if self.owed_mbps < 1.0 || self.out_mbps >= self.owed_mbps * 0.5 {
+        if self.owed_mbps < OWED_TO_TELL_MBPS || self.out_mbps >= self.owed_mbps * 0.5 {
             return None;
         }
         let wakes: u64 = self.wake_late.iter().sum();
@@ -186,6 +198,7 @@ fn host_stats(
     cap_bps: u32,
     rate: &SessionRate,
     queued: usize,
+    paced_pct: u8,
 ) -> HostStats {
     let kbps = |bps: f64| (bps / 1e3).round() as u32;
     let frames: u32 = wins.iter().map(|w| w.frames).sum();
@@ -206,6 +219,7 @@ fn host_stats(
         encode_p50_us: (pct(&mut encode_ms, 0.5) * 1e3) as u32,
         encode_max_us: (encode_ms.iter().copied().fold(0.0, f64::max) * 1e3) as u32,
         queued: queued as u32,
+        paced_pct,
     }
 }
 
@@ -246,6 +260,7 @@ mod tests {
             "{line}"
         );
         assert_eq!(slow.sent_note(), ", paced 8.6 of 60.0 Mbit/s allowed");
+        assert_eq!(slow.paced_pct(), 14);
         // Kept up.
         let fine = PacerSecond::new(
             &zero,
@@ -257,6 +272,7 @@ mod tests {
         let idle = PacerSecond::new(&zero, &sent(1000, 0, [0; 6]), 1.0);
         assert_eq!(idle.behind_note(), None);
         assert_eq!(idle.sent_note(), "");
+        assert_eq!(idle.paced_pct(), HostStats::PACED_IDLE);
         // Differences of the counters, not their totals.
         let before = sent(1_000_000, 60_000_000, [10, 0, 0, 0, 0, 0]);
         let after = sent(8_000_000, 120_000_000, [20, 0, 0, 0, 0, 0]);
@@ -268,9 +284,15 @@ mod tests {
         let rate = SessionRate::new(None);
         // Mode 2: monitor 1 for half the second, then monitor 2.
         let mut wins = [win(30), win(30), win(0)];
-        assert_eq!(host_stats(&mut wins, 1.0, true, 0, &rate, 0).fps_x10, 600);
+        assert_eq!(
+            host_stats(&mut wins, 1.0, true, 0, &rate, 0, 0).fps_x10,
+            600
+        );
         // Mode 1: every monitor at once, the busiest one counts.
         let mut wins = [win(60), win(58), win(59)];
-        assert_eq!(host_stats(&mut wins, 1.0, false, 0, &rate, 0).fps_x10, 600);
+        assert_eq!(
+            host_stats(&mut wins, 1.0, false, 0, &rate, 0, 0).fps_x10,
+            600
+        );
     }
 }

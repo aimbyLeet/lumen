@@ -14,6 +14,11 @@
 //! - frames arrive clearly slower than the pacing → pace at 0.9 × that speed;
 //! - bursts of lost datagrams in at least two frames → 15 % slower;
 //! - [`CLEAN_TO_PROBE`] without such bursts → 10 % faster, up to [`MAX_KBPS`].
+//!
+//! Frames also arrive slowly when the host's sender cannot keep its own pace
+//! (the host at 100 % CPU, 2026-12-04: ~9 of 60 Mbit/s left, the pacing went
+//! to the floor and stayed there across reconnections). While the host says
+//! so ([`AutoPace::host_behind`]), slow arrival does not lower the pacing.
 
 use std::time::{Duration, Instant};
 
@@ -33,6 +38,11 @@ const WINDOW: Duration = Duration::from_secs(1);
 const CLEAN_TO_PROBE: Duration = Duration::from_secs(10);
 /// Frames arriving below this share of the pacing: the path is slower.
 const SLOWER: f64 = 0.85;
+/// The host's sender got out less than this share of its pace (%): it is behind.
+pub const HOST_BEHIND_PCT: u8 = 70;
+/// How long a report of the host being behind holds: its second and the
+/// client's window do not line up.
+const HOST_BEHIND_HOLDS: Duration = Duration::from_secs(2);
 
 /// What one frame's datagrams showed: speed from the first datagram to the
 /// last, bit/s (None for small frames), and whether a block lost at least
@@ -56,6 +66,10 @@ pub struct AutoPace {
     rates: Vec<f64>,
     bursts: u32,
     clean_since: Option<Instant>,
+    /// Until when the host's sender is taken as behind its pace.
+    host_behind_until: Option<Instant>,
+    /// A slow arrival was put down to the host in this episode (said once).
+    blamed_host: bool,
 }
 
 impl Default for AutoPace {
@@ -66,6 +80,8 @@ impl Default for AutoPace {
             rates: Vec::new(),
             bursts: 0,
             clean_since: None,
+            host_behind_until: None,
+            blamed_host: false,
         }
     }
 }
@@ -85,6 +101,12 @@ impl AutoPace {
         self.kbps
     }
 
+    /// The host said (`HostStats::paced_pct`) at `now` that its sender is
+    /// behind its own pace.
+    pub fn host_behind(&mut self, now: Instant) {
+        self.host_behind_until = Some(now + HOST_BEHIND_HOLDS);
+    }
+
     /// A frame has arrived (as far as it will).
     pub fn on_frame(&mut self, f: &FrameArrival) {
         let (rate, burst_loss) = judge(f);
@@ -94,13 +116,15 @@ impl AutoPace {
         self.bursts += u32::from(burst_loss);
     }
 
-    /// Once a second: a new pacing if it changed, and why.
-    pub fn tick(&mut self, now: Instant) -> Option<(u32, String)> {
+    /// Once a second: a new pacing if it changed, and why; `Err`: the pacing
+    /// stays because the host is behind, not the path (said once an episode).
+    pub fn tick(&mut self, now: Instant) -> Result<Option<(u32, String)>, String> {
         let start = *self.window_start.get_or_insert(now);
         let clean_since = *self.clean_since.get_or_insert(now);
         if now.duration_since(start) < WINDOW {
-            return None;
+            return Ok(None);
         }
+        let host_behind = self.host_behind_until.is_some_and(|t| now <= t);
         self.window_start = Some(now);
         let bursts = std::mem::take(&mut self.bursts);
         let mut rates = std::mem::take(&mut self.rates);
@@ -110,8 +134,22 @@ impl AutoPace {
         let old = self.kbps;
         rates.sort_by(f64::total_cmp);
         let arrive = (rates.len() >= 5).then(|| rates[rates.len() / 2]);
-        let why = match arrive {
-            Some(a) if a < SLOWER * f64::from(old) * 1000.0 => {
+        let slow = arrive.filter(|&a| a < SLOWER * f64::from(old) * 1000.0);
+        if !host_behind {
+            self.blamed_host = false;
+        }
+        let why = match slow {
+            Some(a) if host_behind => {
+                if std::mem::replace(&mut self.blamed_host, true) {
+                    return Ok(None);
+                }
+                return Err(format!(
+                    "pacing stays at {:.0} Mbit/s: frames arrive at {:.0}, but the host's sender is behind its pace (the host is short of CPU time, not the path)",
+                    f64::from(old) / 1000.0,
+                    a / 1e6
+                ));
+            }
+            Some(a) => {
                 self.kbps = ((0.9 * a / 1000.0) as u32).clamp(MIN_KBPS, MAX_KBPS);
                 format!("frames arrive at {:.0} Mbit/s", a / 1e6)
             }
@@ -124,9 +162,9 @@ impl AutoPace {
                 self.clean_since = Some(now);
                 format!("{} s without bursts of loss", CLEAN_TO_PROBE.as_secs())
             }
-            _ => return None,
+            _ => return Ok(None),
         };
-        (self.kbps != old).then_some((self.kbps, why))
+        Ok((self.kbps != old).then_some((self.kbps, why)))
     }
 }
 
@@ -191,6 +229,8 @@ mod tests {
             &[],
         );
         p.tick(t0 + Duration::from_secs(u64::from(sec)))
+            .ok()
+            .flatten()
     }
 
     #[test]
@@ -198,7 +238,7 @@ mod tests {
         let mut p = AutoPace::default();
         let mut c = Collector::default();
         let t0 = Instant::now();
-        assert!(p.tick(t0).is_none());
+        assert_eq!(p.tick(t0), Ok(None));
         // A home link of 100 Mbit/s: frames arrive at 100 whatever the pacing.
         let (kbps, why) = second(&mut p, &mut c, 1, t0, 80, 100.0, &[]).expect("slower");
         assert!((88_000..=91_000).contains(&kbps), "{kbps}");
@@ -212,7 +252,7 @@ mod tests {
         let mut p = AutoPace::default();
         let mut c = Collector::default();
         let t0 = Instant::now();
-        p.tick(t0);
+        let _ = p.tick(t0);
         // Frames arrive at the pace (150), 3 of 60 lose 4 datagrams in a row.
         let (kbps, _) =
             second(&mut p, &mut c, 1, t0, 80, 150.0, &[40, 41, 42, 43]).expect("bursts");
@@ -231,11 +271,36 @@ mod tests {
     }
 
     #[test]
+    fn slow_frames_from_a_host_behind_its_pace_keep_the_pacing() {
+        let mut p = AutoPace::default();
+        let mut c = Collector::default();
+        let t0 = Instant::now();
+        let _ = p.tick(t0);
+        // As 2026-12-04: frames at 9 Mbit/s, the host's sender behind.
+        p.host_behind(t0);
+        for k in 0..60 {
+            let n = 60 + k;
+            frame(&mut p, &mut c, n, u64::from(n) * 16_667, 80, 9.0, &[]);
+        }
+        frame(&mut p, &mut c, u32::MAX, 120 * 16_667, 1, 9.0, &[]);
+        let note = p.tick(t0 + Duration::from_secs(1)).expect_err("a note");
+        assert!(note.contains("frames arrive at 9"), "{note}");
+        assert_eq!(p.kbps(), MAX_KBPS);
+        // Still behind (held 2 s): no change, and the note is not repeated.
+        assert!(second(&mut p, &mut c, 2, t0, 80, 9.0, &[]).is_none());
+        assert_eq!(p.kbps(), MAX_KBPS);
+        // The host keeps up again, frames still slow: the path is slow.
+        let (kbps, why) = second(&mut p, &mut c, 3, t0, 80, 100.0, &[]).expect("slower");
+        assert!((88_000..=91_000).contains(&kbps), "{kbps}");
+        assert!(why.contains("100 Mbit/s"), "{why}");
+    }
+
+    #[test]
     fn small_frames_and_the_floor() {
         let mut p = AutoPace::default();
         let mut c = Collector::default();
         let t0 = Instant::now();
-        p.tick(t0);
+        let _ = p.tick(t0);
         // A still screen: frames of 5 datagrams tell nothing.
         assert!(second(&mut p, &mut c, 1, t0, 5, 10.0, &[]).is_none());
         // A very slow path: not below the floor.
