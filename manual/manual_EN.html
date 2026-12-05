@@ -162,13 +162,13 @@ a domain whose DNS A record points to the server. The details are in <a href="#s
 <p>Download <code>lumen-server-&lt;version&gt;.tar.gz</code> from
 <a href="https://github.com/aimbyLeet/lumen/releases">GitHub Releases</a> and put it into <code>/tmp</code> on the
 server: with <code>scp</code> as below, or with any SFTP client (WinSCP, FileZilla).</p>
-<pre><code>scp lumen-server-0.9.1.tar.gz root@203.0.113.10:/tmp/</code></pre>
+<pre><code>scp lumen-server-0.9.2.tar.gz root@203.0.113.10:/tmp/</code></pre>
 
 <h3 id="qs-run">Step 2. Unpack and start the script</h3>
 <p>In the server's terminal:</p>
 <pre><code>cd /tmp
-tar xzf lumen-server-0.9.1.tar.gz
-sudo bash lumen-server-0.9.1/install.sh</code></pre>
+tar xzf lumen-server-0.9.2.tar.gz
+sudo bash lumen-server-0.9.2/install.sh</code></pre>
 <p>The script speaks the system's language (usually English); <code>--lang ru</code> or <code>--lang en</code> chooses it
 explicitly.</p>
 
@@ -196,7 +196,7 @@ not see a firewall in the VPS provider's panel: open TCP 80, 443 and 7443 there.
 
 <h3 id="qs-after">Step 4. Check and clean up</h3>
 <pre><code>sudo /opt/lumen-server/install.sh --mode status
-rm -rf /tmp/lumen-server-0.9.1 /tmp/lumen-server-0.9.1.tar.gz</code></pre>
+rm -rf /tmp/lumen-server-0.9.2 /tmp/lumen-server-0.9.2.tar.gz</code></pre>
 <p>“Status” shows the version, whether the container runs, the addresses, the certificate's expiry (or the
 fingerprint) and the end of the log. The archive is not needed any more: the script copied itself to
 <code>/opt/lumen-server</code>. Next: the admin panel (<a href="#admin">section 7</a>), the host
@@ -746,9 +746,9 @@ log's “Open folder” opens the folder of the log files.</p>
 
 <h2 id="many">11. Deploying to many machines</h2>
 <p>The installer runs without questions:</p>
-<pre><code>lumen-setup-0.9.1.exe /VERYSILENT /SUPPRESSMSGBOXES /ALLUSERS /TYPE=host
-lumen-setup-0.9.1.exe /VERYSILENT /SUPPRESSMSGBOXES /ALLUSERS /TYPE=host /TASKS="desktopicon,vdd"
-lumen-setup-0.9.1.exe /VERYSILENT /SUPPRESSMSGBOXES /TYPE=client</code></pre>
+<pre><code>lumen-setup-0.9.2.exe /VERYSILENT /SUPPRESSMSGBOXES /ALLUSERS /TYPE=host
+lumen-setup-0.9.2.exe /VERYSILENT /SUPPRESSMSGBOXES /ALLUSERS /TYPE=host /TASKS="desktopicon,vdd"
+lumen-setup-0.9.2.exe /VERYSILENT /SUPPRESSMSGBOXES /TYPE=client</code></pre>
 <ul>
   <li>The host — as administrator and always with <code>/ALLUSERS</code>; the second line adds the Lumen VDD driver
   (<a href="#monitors">8.4</a>; <code>/TASKS="vdd"</code> — without the desktop shortcut). Whether a restart is needed
@@ -840,8 +840,8 @@ the container runs, the addresses, the admin's login, the fingerprint (local net
 
 <h3 id="maint-update">14.2. Update</h3>
 <p>Upload the new version's archive, unpack it and choose “Update” (offered by default when a server is installed):</p>
-<pre><code>cd /tmp &amp;&amp; tar xzf lumen-server-0.9.1.tar.gz
-sudo bash lumen-server-0.9.1/install.sh --mode update</code></pre>
+<pre><code>cd /tmp &amp;&amp; tar xzf lumen-server-0.9.2.tar.gz
+sudo bash lumen-server-0.9.2/install.sh --mode update</code></pre>
 <p>The database, the settings and the key (the fingerprint) stay; the image, the download page and the installer the
 server gives the programs are updated, older images are removed. The script asks before installing a version older than
 the installed one. The programs then update themselves (<a href="#updates">section 13</a>). A server installed by hand
