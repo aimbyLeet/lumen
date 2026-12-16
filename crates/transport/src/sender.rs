@@ -59,11 +59,11 @@ pub struct SenderStats {
     pub queued: usize,
     /// Bytes of frame data (paced) sent.
     pub paced_bytes: u64,
-    /// Bits the pace allowed while frame data waited (the full bucket when
-    /// data came to an empty queue, then the rate times the time the queue
-    /// was not empty): `paced_bytes * 8` far below it means the
-    /// sender could not keep up with its own pace (it woke too late), not the
-    /// network.
+    /// Bits the pace allowed while frame data waited (the bucket when data
+    /// came to an empty queue, then the rate times the time the queue was not
+    /// empty), never more than the data there was to send: `paced_bytes * 8`
+    /// far below it means the sender could not keep up with its own pace (it
+    /// woke too late), not the network.
     pub owed_bits: u64,
     /// The pace now, bit/s.
     pub rate_bps: u64,
@@ -300,13 +300,19 @@ fn run(
             }
         }
         let now = Instant::now();
+        // The pace cannot owe more than what waits: a frame of 1 KiB to an
+        // empty queue owed the whole bucket (12.7 KiB at 150 Mbit/s), and a
+        // still desktop read as a sender at 13 % of its pace (2026-12-15).
+        let waiting = pacer.queued_bytes() as u64 * 8;
         match busy.take() {
             Some((since, rate)) => {
                 let ns = now.saturating_duration_since(since).as_nanos();
-                local.owed_bits += (u128::from(rate) * ns / 1_000_000_000) as u64;
+                local.owed_bits += ((u128::from(rate) * ns / 1_000_000_000) as u64).min(waiting);
             }
             // Frame data after an empty queue: the bucket's content may leave at once.
-            None if pacer.queued_packets() > 0 => local.owed_bits += pacer.available_bits(now),
+            None if pacer.queued_packets() > 0 => {
+                local.owed_bits += pacer.available_bits(now).min(waiting)
+            }
             None => {}
         }
         if let Some(t) = due.take()
@@ -345,5 +351,53 @@ fn run(
                 thread::sleep(t.saturating_duration_since(Instant::now()).min(NAP));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+
+    fn pair() -> (UdpLink, UdpLink) {
+        let lo = |p| SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), p);
+        let ra = UdpSocket::bind(lo(0)).unwrap();
+        let rb = UdpSocket::bind(lo(0)).unwrap();
+        let (aa, ab) = (ra.local_addr().unwrap(), rb.local_addr().unwrap());
+        drop((ra, rb));
+        (
+            UdpLink::bind_connect(aa, ab, 4 << 20).unwrap(),
+            UdpLink::bind_connect(ab, aa, 4 << 20).unwrap(),
+        )
+    }
+
+    /// A still desktop (the user's log, 2026-12-15): frames of 1 KiB at 60 fps
+    /// under a pace of 150 Mbit/s all leave at once. What the pace "allowed"
+    /// is no more than there was to send: the sender is not behind.
+    #[test]
+    fn small_frames_owe_no_more_than_they_hold() {
+        let (a, _b) = pair();
+        let sender = PacedSender::new(
+            a,
+            PacerConfig {
+                rate_bps: 150_000_000,
+                burst_bytes: 8 << 10,
+            },
+        );
+        for _ in 0..30 {
+            sender.send_paced(vec![vec![0u8; 1024]]);
+            thread::sleep(Duration::from_millis(16));
+        }
+        thread::sleep(Duration::from_millis(50));
+        let s = sender.stats();
+        assert_eq!(s.paced_bytes, 30 * 1024);
+        let share = s.paced_bytes as f64 * 8.0 / s.owed_bits.max(1) as f64;
+        assert!(
+            share >= 0.9,
+            "sent {} bits of {} owed ({:.0} %)",
+            s.paced_bytes * 8,
+            s.owed_bits,
+            share * 100.0
+        );
     }
 }
