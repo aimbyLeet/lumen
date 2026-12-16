@@ -63,6 +63,19 @@ pub(super) fn free_path(path: &Path) -> PathBuf {
         .expect("some number is free")
 }
 
+/// A folder's `path`, or `name (1)`, `name (2)`... — one nothing is at (a
+/// folder's name has no extension: `v1.2 (1)`, not `v1 (1).2`).
+pub(super) fn free_folder(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    (1..)
+        .map(|k| path.with_file_name(format!("{name} ({k})")))
+        .find(|p| !p.exists())
+        .expect("some number is free")
+}
+
 pub(super) fn part_of(path: &Path) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(".part");
@@ -162,6 +175,13 @@ mod tests {
         assert_eq!(free_path(&p), dir.join("a (1).txt"));
         std::fs::write(dir.join("a (1).txt.part"), b"x").unwrap();
         assert_eq!(free_path(&p), dir.join("a (2).txt"));
+        // A folder: its whole name numbered.
+        let f = dir.join("Shots v1.2");
+        assert_eq!(free_folder(&f), f);
+        std::fs::create_dir(&f).unwrap();
+        assert_eq!(free_folder(&f), dir.join("Shots v1.2 (1)"));
+        std::fs::create_dir(dir.join("Shots v1.2 (1)")).unwrap();
+        assert_eq!(free_folder(&f), dir.join("Shots v1.2 (2)"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

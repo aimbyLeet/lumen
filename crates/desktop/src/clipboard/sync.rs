@@ -190,6 +190,12 @@ pub fn on_files_event(sync: &mut ClipSync, ev: Event, how: Write) -> Option<u32>
             big.then_some(set)
         }
         Event::Files(set, paths) => sync.place_set(set, Content::Files(paths), how),
+        // A big set fetched into the downloads: what was copied replaces its
+        // mark (already reported as placed: a mark is all a big set is there).
+        Event::Downloaded(set, paths) => {
+            sync.place_set(set, Content::Files(paths), how);
+            None
+        }
         Event::Image(set, formats) => {
             let parts: Vec<(ImageFormat, Vec<u8>)> = formats
                 .into_iter()
@@ -336,5 +342,26 @@ mod tests {
         assert_eq!(on_files_event(&mut s, files(2), Write::Later), Some(2));
         let big = Event::Pending { set: 3, big: true };
         assert_eq!(on_files_event(&mut s, big, Write::Later), Some(3));
+    }
+
+    #[test]
+    fn a_downloaded_set_replaces_its_mark_only() {
+        let mut s = sync();
+        let big = Event::Pending { set: 3, big: true };
+        assert_eq!(on_files_event(&mut s, big, Write::Later), Some(3));
+        let got = |set| Event::Downloaded(set, vec![r"C:\Users\u\Downloads\Lumen\Shots".into()]);
+        // Another set's: not over this mark.
+        assert_eq!(on_files_event(&mut s, got(2), Write::Later), None);
+        assert_eq!(s.pending(), Some(3));
+        // Its own: the files go on, not reported again.
+        assert_eq!(on_files_event(&mut s, got(3), Write::Later), None);
+        assert_eq!(s.pending(), None, "the mark is gone");
+        // Something copied here meanwhile stays: nothing over it.
+        let big = Event::Pending { set: 4, big: true };
+        on_files_event(&mut s, big, Write::Later);
+        s.apply_remote(text("copied meanwhile"), Write::Later);
+        on_files_event(&mut s, got(4), Write::Later);
+        s.latest = Some(text("copied meanwhile"));
+        assert_eq!(s.take_local(), None, "still the last one: not replaced");
     }
 }

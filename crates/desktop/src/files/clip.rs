@@ -1,16 +1,71 @@
 //! Clipboard sets: files and pictures copied on one side, onto the other
 //! side's clipboard — small ones at once, big ones on a paste there.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
 use protocol::{FileCancel, FileMsg, Purpose};
 
 use super::incoming::In;
-use super::names::{safe_name, top_of, walk};
+use super::names::{free_folder, free_path, safe_name, top_of, walk};
 use super::outgoing::Out;
 use super::{CLIP_LIMIT, Event, REFUSAL_EVERY, Worker};
+
+/// A batch of downloads from the other side (`Purpose::Download`), as its
+/// files end. Once all of a fetched one ended, what was copied goes onto
+/// the clipboard here.
+#[derive(Default)]
+pub(super) struct BatchIn {
+    /// The other side's big set a paste here fetched, and how many
+    /// transfers it is (`FileMsg::Fetched`); `None`: files sent, not pasted.
+    fetched: Option<(u32, u32)>,
+    /// The folder in the downloads each copied folder goes to, chosen at
+    /// its first file: `Shots (1)` if `Shots` is there already.
+    folders: HashMap<OsString, PathBuf>,
+    /// Each transfer that ended, in the order they were offered: its name
+    /// and where it was saved, or its name if it did not come.
+    ended: BTreeMap<u32, Result<(String, PathBuf), String>>,
+}
+
+/// What a batch puts on the clipboard: what was copied, in its order —
+/// each file, each folder whole (only if all its files came), as saved.
+fn copied_items(ended: &BTreeMap<u32, Result<(String, PathBuf), String>>) -> Vec<PathBuf> {
+    let top = |name: &str| -> (OsString, usize) {
+        let safe = safe_name(name);
+        let depth = safe.components().count();
+        let first = safe.components().next().map(|c| c.as_os_str().to_owned());
+        (first.unwrap_or_default(), depth)
+    };
+    let broken: HashSet<OsString> = ended
+        .values()
+        .filter_map(|e| e.as_ref().err())
+        .map(|name| top(name))
+        .filter(|(_, depth)| *depth > 1)
+        .map(|(first, _)| first)
+        .collect();
+    let mut items: Vec<PathBuf> = Vec::new();
+    for (name, path) in ended.values().filter_map(|e| e.as_ref().ok()) {
+        let (first, depth) = top(name);
+        let item = if depth > 1 {
+            if broken.contains(&first) {
+                continue;
+            }
+            match path.ancestors().nth(depth - 1) {
+                Some(dir) => dir.to_path_buf(),
+                None => continue,
+            }
+        } else {
+            path.clone()
+        };
+        if !items.contains(&item) {
+            items.push(item);
+        }
+    }
+    items
+}
 
 /// Our small clipboard set on its way (see `Worker::going_copy`).
 pub(super) struct GoingCopy {
@@ -505,11 +560,100 @@ impl Worker {
         }
         println!("files: pasted there: sending set {set}");
         let purpose = self.new_batch();
-        let ids = files
+        let ids: Vec<u32> = files
             .into_iter()
             .filter_map(|(path, name)| self.offer_new(path, name, purpose, None))
             .collect();
+        if let Purpose::Download { batch } = purpose {
+            self.msg(FileMsg::Fetched {
+                set,
+                batch,
+                transfers: ids.len() as u32,
+            });
+        }
         self.fetches.insert(set, ids);
+    }
+
+    /// Where a file of download batch `batch` goes: a file copied alone,
+    /// next to the others (`a (1).mov` if `a.mov` is there); a file in a
+    /// copied folder, into that folder as this batch has it — a folder of
+    /// the same name already there, it is `Shots (1)`, not mixed with it.
+    pub(super) fn download_target(&mut self, batch: u32, name: &str, folder: &Path) -> PathBuf {
+        let safe = safe_name(name);
+        let mut parts = safe.components();
+        let first = parts
+            .next()
+            .map(|c| c.as_os_str().to_owned())
+            .unwrap_or_default();
+        let inner = parts.as_path();
+        if inner.as_os_str().is_empty() {
+            return free_path(&folder.join(&safe));
+        }
+        let b = self.downloads.entry(batch).or_default();
+        let dir = b
+            .folders
+            .entry(first.clone())
+            .or_insert_with(|| free_folder(&folder.join(&first)))
+            .clone();
+        free_path(&dir.join(inner))
+    }
+
+    /// A file of download batch `batch` ended: saved at `path`, or not
+    /// (`Err`: its name).
+    pub(super) fn download_ended(
+        &mut self,
+        batch: u32,
+        transfer: u32,
+        how: Result<(String, PathBuf), String>,
+    ) {
+        self.downloads
+            .entry(batch)
+            .or_default()
+            .ended
+            .insert(transfer, how);
+        self.batch_done(batch);
+    }
+
+    /// The other side: big set `set`, pasted here, goes as download batch
+    /// `batch` of `transfers` files.
+    pub(super) fn fetched_there(&mut self, set: u32, batch: u32, transfers: u32) {
+        self.downloads.entry(batch).or_default().fetched = Some((set, transfers));
+        self.batch_done(batch);
+    }
+
+    /// A fetched batch whose files all ended: what was copied goes onto
+    /// the clipboard here (over the set's mark only: the session's
+    /// clipboard sees to that).
+    fn batch_done(&mut self, batch: u32) {
+        let Some(b) = self.downloads.get(&batch) else {
+            return;
+        };
+        let Some((set, transfers)) = b.fetched else {
+            return;
+        };
+        if b.ended.len() < transfers as usize {
+            return;
+        }
+        let b = self.downloads.remove(&batch).expect("there");
+        let items = copied_items(&b.ended);
+        let missing = b.ended.values().filter(|e| e.is_err()).count();
+        println!(
+            "files: set {set} is in the downloads ({} of {transfers} files{}): {} onto the clipboard",
+            transfers as usize - missing,
+            if missing > 0 {
+                ", the rest did not come"
+            } else {
+                ""
+            },
+            if items.is_empty() {
+                "nothing".to_string()
+            } else {
+                format!("{} files/folders", items.len())
+            }
+        );
+        if !items.is_empty() {
+            self.event(Event::Downloaded(set, items));
+        }
     }
 
     /// The other side could not start a paste of set `set`: the row here.

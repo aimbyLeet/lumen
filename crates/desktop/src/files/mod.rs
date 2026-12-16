@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use protocol::{FileCancel, FileMsg, FilePacket, Purpose};
 use transport::{BulkConfig, BulkReceiver, BulkSender};
 
-use clip::{GoingCopy, InSet};
+use clip::{BatchIn, GoingCopy, InSet};
 use incoming::{In, InState};
 use outgoing::Out;
 
@@ -69,6 +69,10 @@ pub enum Event {
     Image(u32, Vec<(u8, Vec<u8>)>),
     /// The other side put our set `.0` on its clipboard.
     Placed(u32),
+    /// The other side's big set `.0`, pasted here, is in the downloads:
+    /// these files and folders (what was copied there, as saved here) go on
+    /// the clipboard in place of its mark.
+    Downloaded(u32, Vec<PathBuf>),
 }
 
 /// What a session gives the service to talk to the other side.
@@ -271,8 +275,11 @@ struct Worker {
     locked: bool,
     impersonating: Option<UserToken>,
     next_id: u32,
-    /// The number of the next batch of downloads we send.
+    /// The number of the next batch of downloads we send (random at first,
+    /// as transfers: the other side does not take a new batch for an old one).
     next_batch: u32,
+    /// The other side's batches of downloads, until a fetched one is all here.
+    downloads: HashMap<u32, BatchIn>,
     out: HashMap<u32, Out>,
     incoming: HashMap<u32, In>,
     /// `(when, bytes done)` per transfer, for the speed.
@@ -308,7 +315,8 @@ impl Worker {
             locked: false,
             impersonating: None,
             next_id: names::first_transfer_id(),
-            next_batch: 1,
+            next_batch: names::first_transfer_id(),
+            downloads: HashMap::new(),
             out: HashMap::new(),
             incoming: HashMap::new(),
             speed: HashMap::new(),
@@ -572,6 +580,11 @@ impl Worker {
             FileMsg::Fetch { set } => self.fetch(set),
             FileMsg::Refused { set, yours, reason } => self.refused_there(set, yours, reason),
             FileMsg::Placed { set } => self.placed_there(set),
+            FileMsg::Fetched {
+                set,
+                batch,
+                transfers,
+            } => self.fetched_there(set, batch, transfers),
             FileMsg::Accept { transfer, from } => self.on_accept(transfer, from),
             FileMsg::Done { transfer, sha256 } => {
                 if let Some(i) = self.incoming.get_mut(&transfer) {
@@ -780,14 +793,28 @@ mod tests {
         }
         let (path, _) = w.big_out[&1][0].clone();
         assert_eq!(std::fs::read(&path).unwrap(), png, "the PNG as it is");
-        // A paste there: the file goes, into the downloads there.
+        // A paste there: the file goes, into the downloads there, and the
+        // other side hears which batch it is.
         w.command(Cmd::Msg(FileMsg::Fetch { set: 1 }));
-        assert!(
-            msgs.lock()
-                .unwrap()
-                .iter()
-                .any(|m| matches!(m, FileMsg::Offer { .. }))
-        );
+        {
+            let m = msgs.lock().unwrap();
+            let batch = m.iter().find_map(|m| match m {
+                FileMsg::Offer {
+                    purpose: Purpose::Download { batch },
+                    ..
+                } => Some(*batch),
+                _ => None,
+            });
+            let fetched = m.iter().find_map(|m| match m {
+                FileMsg::Fetched {
+                    set: 1,
+                    batch,
+                    transfers: 1,
+                } => Some(*batch),
+                _ => None,
+            });
+            assert!(batch.is_some() && batch == fetched, "{m:?}");
+        }
         // A small one: onto the clipboard there at once.
         msgs.lock().unwrap().clear();
         w.command(Cmd::CopyImage {
@@ -798,6 +825,62 @@ mod tests {
             &msgs.lock().unwrap()[0],
             FileMsg::CopiedImage { set: 2, formats: 1 }
         ));
+        drop(w);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A pasted big set, all in the downloads: what was copied goes onto
+    /// the clipboard — a copied folder whole, under a free name.
+    #[test]
+    fn a_fetched_batch_goes_onto_the_clipboard_once_all_of_it_is_here() {
+        let dir = test_dir("fetched");
+        let (mut w, _, events) = attached(&dir);
+        let down = dir.join("down");
+        // A folder of that name is there from before: this one is `Shots (1)`.
+        std::fs::create_dir_all(down.join("Shots")).unwrap();
+        let a = w.download_target(7, "Shots/a.exr", &down);
+        let b = w.download_target(7, "Shots/sub/b.exr", &down);
+        let c = w.download_target(7, "notes.txt", &down);
+        assert_eq!(a, down.join(r"Shots (1)\a.exr"));
+        assert_eq!(b, down.join(r"Shots (1)\sub\b.exr"));
+        assert_eq!(c, down.join("notes.txt"));
+        // The batch's link may come before its files end, or after.
+        w.download_ended(7, 11, Ok(("Shots/a.exr".into(), a)));
+        w.fetched_there(3, 7, 3);
+        w.download_ended(7, 12, Ok(("Shots/sub/b.exr".into(), b)));
+        assert!(events.lock().unwrap().is_empty(), "not all of it yet");
+        // Saved under another name (taken meanwhile): as saved.
+        let c_saved = down.join("notes (1).txt");
+        w.download_ended(7, 13, Ok(("notes.txt".into(), c_saved.clone())));
+        assert_eq!(
+            events.lock().unwrap()[..],
+            [Event::Downloaded(3, vec![down.join("Shots (1)"), c_saved])]
+        );
+        assert!(w.downloads.is_empty(), "done with");
+        drop(w);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_with_a_file_that_did_not_come_stays_off_the_clipboard() {
+        let dir = test_dir("fetched-partly");
+        let (mut w, _, events) = attached(&dir);
+        let down = dir.join("down");
+        let a = w.download_target(8, "Shots/a.exr", &down);
+        let n = w.download_target(8, "notes.txt", &down);
+        w.fetched_there(4, 8, 3);
+        w.download_ended(8, 21, Ok(("Shots/a.exr".into(), a)));
+        w.download_ended(8, 22, Err("Shots/b.exr".into()));
+        w.download_ended(8, 23, Ok(("notes.txt".into(), n.clone())));
+        assert_eq!(events.lock().unwrap()[..], [Event::Downloaded(4, vec![n])]);
+        // All of it cancelled: nothing at all, the mark stays.
+        w.fetched_there(5, 9, 1);
+        w.download_ended(9, 31, Err("x.mov".into()));
+        assert_eq!(events.lock().unwrap().len(), 1);
+        // Files sent from the menu (no paste, no link): never placed.
+        let s = w.download_target(10, "sent.mov", &down);
+        w.download_ended(10, 41, Ok(("sent.mov".into(), s)));
+        assert_eq!(events.lock().unwrap().len(), 1);
         drop(w);
         std::fs::remove_dir_all(&dir).unwrap();
     }

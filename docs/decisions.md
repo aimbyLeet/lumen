@@ -71,6 +71,10 @@ with its date. UI strings are quoted in their English form.
   `CF_DIB` when there is `CF_DIBV5` (Windows makes one from the other), then the PNG alone (a 4K screenshot); a PNG
   over 32 MB (or no PNG and a raster over it) — a file `Lumen picture <time>.png` (`.bmp`), like big files: into
   `Downloads\Lumen` on Ctrl+V there. Formats kept go byte for byte, never re-encoded.
+  Big sets after the download (decided 2026-12-16, protocol v16 `FileMsg::Fetched`): once the whole pasted batch is
+  in `Downloads\Lumen`, what was copied (files, folders whole, as saved) replaces the set's mark on that side's
+  clipboard — only over the mark (something copied meanwhile stays); a folder with a file that did not come and
+  files that did not come are left out. A folder already in the downloads: the new one is `Name (1)`, not merged.
 - **Virtual monitors** (decided 2026-10-29): the driver is a separate
   repository **Lumen VDD** (https://github.com/aimbyLeet/lumen-vdd; its signed release package is vendored in
   `third_party/lumen-vdd/`), installed as an option of the host installer (without it the behavior is as before; the installer without

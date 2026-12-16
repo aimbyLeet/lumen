@@ -37,7 +37,9 @@ pub const MAGIC: [u8; 2] = *b"LM";
 /// v14: `Purpose::Download { batch }` (a folder's files are one row).
 /// v15: `HostStats::paced_pct` (the client keeps its pacing while the host's
 /// sender is behind its own pace).
-pub const PROTOCOL_VERSION: u8 = 15;
+/// v16: `FileMsg::Fetched` (a big set pasted there, saved into the downloads,
+/// goes onto the clipboard there).
+pub const PROTOCOL_VERSION: u8 = 16;
 /// Video streams a session can carry (monitors of the host).
 pub const MAX_STREAMS: u8 = 4;
 pub const HEADER_LEN: usize = 20;

@@ -208,9 +208,9 @@ impl Worker {
     }
 
     /// Where an offered file goes: the downloads, or its clipboard set's folder.
-    fn target_of(&self, purpose: Purpose, name: &str, folder: &Path) -> Option<PathBuf> {
+    fn target_of(&mut self, purpose: Purpose, name: &str, folder: &Path) -> Option<PathBuf> {
         Some(match purpose {
-            Purpose::Download { .. } => free_path(&folder.join(safe_name(name))),
+            Purpose::Download { batch } => self.download_target(batch, name, folder),
             Purpose::Clip { set } => self.clip_dir(set)?.join(safe_name(name)),
             Purpose::Image { set, format } => self.clip_dir(set)?.join(format!("image-{format}")),
         })
@@ -222,19 +222,20 @@ impl Worker {
         }
         if !self.allowed && !matches!(purpose, Purpose::Image { .. }) {
             println!("files: #{transfer} {name} refused: file transfers are off (the admin)");
-            self.refuse(transfer, FileCancel::NotAllowed);
+            self.refuse_offer(transfer, &name, purpose, FileCancel::NotAllowed);
             return;
         }
         if let Some(reason) = self.unavailable() {
             println!("files: #{transfer} {name} refused: {reason:?}");
-            self.refuse(transfer, reason);
+            self.refuse_offer(transfer, &name, purpose, reason);
             return;
         }
         let Some(folder) = self.folder.clone() else {
+            self.not_received(transfer, &name, purpose);
             return;
         };
         let Some(target) = self.target_of(purpose, &name, &folder) else {
-            self.refuse(transfer, FileCancel::NoUser);
+            self.refuse_offer(transfer, &name, purpose, FileCancel::NoUser);
             return;
         };
         let part = part_of(&target);
@@ -247,7 +248,7 @@ impl Worker {
                     FileCancel::Write
                 };
                 println!("files: #{transfer} {name} refused: {e}");
-                self.refuse(transfer, reason);
+                self.refuse_offer(transfer, &name, purpose, reason);
                 return;
             }
         };
@@ -258,6 +259,20 @@ impl Worker {
         self.incoming
             .insert(transfer, In::new(purpose, name, len, target, Some(file)));
         self.msg(FileMsg::Accept { transfer, from: 0 });
+    }
+
+    /// An offer refused: the sender hears why; a download batch counts it
+    /// as a file that did not come.
+    fn refuse_offer(&mut self, transfer: u32, name: &str, purpose: Purpose, reason: FileCancel) {
+        self.refuse(transfer, reason);
+        self.not_received(transfer, name, purpose);
+    }
+
+    /// A file of a download batch that did not come.
+    fn not_received(&mut self, transfer: u32, name: &str, purpose: Purpose) {
+        if let Purpose::Download { batch } = purpose {
+            self.download_ended(batch, transfer, Err(name.to_string()));
+        }
     }
 
     pub(super) fn packet(&mut self, at: Instant, p: FilePacket) {
@@ -338,7 +353,8 @@ impl Worker {
             let _ = std::fs::remove_file(&i.part);
             i.state = InState::Over(FileCancel::Write);
             i.ended = Some(Instant::now());
-            self.refuse(id, FileCancel::Write);
+            let (purpose, name) = (i.purpose, i.name.clone());
+            self.refuse_offer(id, &name, purpose, FileCancel::Write);
             return;
         }
         println!(
@@ -354,8 +370,11 @@ impl Worker {
         i.ended = Some(Instant::now());
         let (purpose, name) = (i.purpose, i.name.clone());
         self.msg(FileMsg::Saved { transfer: id });
-        if let Purpose::Clip { set } | Purpose::Image { set, .. } = purpose {
-            self.set_part(set, purpose, name, target);
+        match purpose {
+            Purpose::Clip { set } | Purpose::Image { set, .. } => {
+                self.set_part(set, purpose, name, target);
+            }
+            Purpose::Download { batch } => self.download_ended(batch, id, Ok((name, target))),
         }
     }
 
@@ -371,6 +390,8 @@ impl Worker {
         i.state = InState::Over(reason);
         i.ended = Some(now);
         println!("files: #{id} {} not received: {reason:?}", i.name);
+        let (purpose, name) = (i.purpose, i.name.clone());
+        self.not_received(id, &name, purpose);
         true
     }
 

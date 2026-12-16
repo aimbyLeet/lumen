@@ -290,6 +290,14 @@ pub enum FileMsg {
     Fetch { set: u32 },
     /// Set `set` is on the clipboard of the side that says it.
     Placed { set: u32 },
+    /// Sender, after a `Fetch` of big set `set`: its files go as
+    /// `Purpose::Download { batch }`, `transfers` of them. Once they are all
+    /// saved there, what was copied goes onto the clipboard there (v16).
+    Fetched {
+        set: u32,
+        batch: u32,
+        transfers: u32,
+    },
     /// A paste of big set `set` did not start (`reason`): a row for it where
     /// the overlay is. `yours`: the set is the receiver's of this message.
     Refused {
@@ -310,6 +318,7 @@ mod msg_tag {
     pub const FETCH: u8 = 8;
     pub const PLACED: u8 = 9;
     pub const REFUSED: u8 = 10;
+    pub const FETCHED: u8 = 11;
 }
 
 fn put_name(out: &mut Vec<u8>, name: &str) {
@@ -433,6 +442,16 @@ impl FileMsg {
                 out.put_bool(*yours);
                 out.put_u8(*reason as u8);
             }
+            FileMsg::Fetched {
+                set,
+                batch,
+                transfers,
+            } => {
+                out.put_u8(msg_tag::FETCHED);
+                out.put_u32(*set);
+                out.put_u32(*batch);
+                out.put_u32(*transfers);
+            }
         }
     }
 
@@ -475,6 +494,11 @@ impl FileMsg {
                 set: r.u32()?,
                 yours: r.bool()?,
                 reason: FileCancel::try_from(r.u8()?)?,
+            },
+            msg_tag::FETCHED => FileMsg::Fetched {
+                set: r.u32()?,
+                batch: r.u32()?,
+                transfers: r.u32()?,
             },
             _ => return Err(DecodeError::InvalidValue("FileMsg")),
         })
@@ -522,6 +546,11 @@ mod tests {
             FileMsg::CopiedImage { set: 4, formats: 2 },
             FileMsg::Fetch { set: 3 },
             FileMsg::Placed { set: 4 },
+            FileMsg::Fetched {
+                set: 3,
+                batch: 0x8000_0001,
+                transfers: 4783,
+            },
             FileMsg::Refused {
                 set: 3,
                 yours: true,
