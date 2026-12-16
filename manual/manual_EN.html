@@ -961,6 +961,13 @@ script again.</p>
   <tr><td>Ctrl+V of a large file does nothing</td>
       <td>Large files go only on <code>Ctrl+V</code> / <code>Shift+Insert</code>, not from the “Paste” menu. Copy them
       again after connecting: what was copied before is not sent.</td></tr>
+  <tr><td>The picture lags or freezes, black screens and reconnects (a slow VPN link, a large resolution)</td>
+      <td>The link does not carry the stream at its cap. Lower the <b>bitrate cap</b> or set 30 fps (Lumen Client
+      settings, or the client's settings in the admin panel); the overlay shows the stream and the losses. In the
+      host's log of that session (<code>%ProgramData%\Lumen\host\logs</code>): <code>frames skipped (pacer queue too
+      long)</code> — the link is slower than the cap, the host skips frames so the picture does not fall behind;
+      <code>pacer behind its pace</code> — the host computer itself is too busy to send in time: close heavy programs
+      there or lower the cap.</td></tr>
   <tr><td>Lumen Host log: <code>update the NVIDIA driver</code></td><td>Install NVIDIA driver 570 or newer.</td></tr>
   <tr><td>Lumen Host log: <code>not an NVIDIA GPU</code></td>
       <td>The monitor is plugged into the integrated graphics (Optimus laptops). Plug it into the NVIDIA card or choose
