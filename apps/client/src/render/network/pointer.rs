@@ -134,7 +134,8 @@ impl NetworkVideo {
         let Some((hx, hy, visible, shape_id, host_t)) = self.pointer.host_pointer else {
             return;
         };
-        if self.pointer.cursor.shape_id() != Some(shape_id) {
+        if self.pointer.cursor.shape_id() != Some(shape_id) && !self.pointer.cursor.select(shape_id)
+        {
             if self
                 .pointer
                 .shape_requested

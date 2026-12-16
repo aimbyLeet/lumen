@@ -72,7 +72,6 @@ pub fn to_bitmap(s: &CursorShape) -> Bitmap {
 }
 
 struct Loaded {
-    id: u32,
     width: u32,
     height: u32,
     hot_x: i32,
@@ -89,7 +88,40 @@ pub struct CursorOverlay {
     blend_alpha: ID3D11BlendState,
     blend_invert: ID3D11BlendState,
     params: ID3D11Buffer,
-    shape: Option<Loaded>,
+    /// The latest shapes the host sent, by id, the current one last.
+    shapes: Recent<Loaded>,
+}
+
+/// As many shapes as the host keeps known (`RECENT_SHAPES` there): an animated
+/// pointer goes round a few, and the host sends each once.
+const RECENT_SHAPES: usize = 8;
+
+/// The latest few things by id, the current one last.
+struct Recent<T>(Vec<(u32, T)>);
+
+impl<T> Recent<T> {
+    fn current(&self) -> Option<&(u32, T)> {
+        self.0.last()
+    }
+
+    /// A new one, current.
+    fn put(&mut self, id: u32, t: T) {
+        self.0.retain(|(i, _)| *i != id);
+        if self.0.len() == RECENT_SHAPES {
+            self.0.remove(0);
+        }
+        self.0.push((id, t));
+    }
+
+    /// The one with `id` becomes current; false: not here.
+    fn select(&mut self, id: u32) -> bool {
+        let Some(i) = self.0.iter().position(|(x, _)| *x == id) else {
+            return false;
+        };
+        let it = self.0.remove(i);
+        self.0.push(it);
+        true
+    }
 }
 
 fn blend(device: &ID3D11Device, src: D3D11_BLEND, dst: D3D11_BLEND) -> Result<ID3D11BlendState> {
@@ -173,13 +205,23 @@ impl CursorOverlay {
                 blend_alpha: blend(device, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA)?,
                 blend_invert: blend(device, D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_ZERO)?,
                 params: params.context("constant buffer")?,
-                shape: None,
+                shapes: Recent(Vec::new()),
             })
         }
     }
 
     pub fn shape_id(&self) -> Option<u32> {
-        self.shape.as_ref().map(|s| s.id)
+        self.shapes.current().map(|(id, _)| *id)
+    }
+
+    /// A shape the host sent before becomes current; false: not kept, ask for it.
+    pub fn select(&mut self, id: u32) -> bool {
+        self.shapes.select(id)
+    }
+
+    /// A new session: its ids start anew.
+    pub fn forget(&mut self) {
+        self.shapes.0.clear();
     }
 
     pub fn set_shape(&mut self, s: &CursorShape) -> Result<()> {
@@ -205,21 +247,25 @@ impl CursorOverlay {
         } else {
             None
         };
-        self.shape = Some(Loaded {
-            id: s.id,
-            width: w,
-            height: h,
-            hot_x: i32::from(s.hot_x),
-            hot_y: i32::from(s.hot_y),
-            image,
-            invert,
-        });
+        self.shapes.put(
+            s.id,
+            Loaded {
+                width: w,
+                height: h,
+                hot_x: i32::from(s.hot_x),
+                hot_y: i32::from(s.hot_y),
+                image,
+                invert,
+            },
+        );
         Ok(())
     }
 
     /// Draws the pointer with its hotspot at (`x`, `y`) in render-target pixels.
     pub fn draw(&self, ctx: &ID3D11DeviceContext, rtv: &ID3D11RenderTargetView, x: i32, y: i32) {
-        let Some(s) = &self.shape else { return };
+        let Some((_, s)) = self.shapes.current() else {
+            return;
+        };
         let (ox, oy) = (x - s.hot_x, y - s.hot_y);
         let params = [ox, oy, 0, 0];
         unsafe {
@@ -249,6 +295,28 @@ impl CursorOverlay {
             ctx.PSSetShaderResources(0, Some(&[None, None]));
             ctx.OMSetRenderTargets(None, None);
         }
+    }
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use super::*;
+
+    #[test]
+    fn recent_shapes_are_kept_and_selected() {
+        let mut r = Recent(Vec::new());
+        for id in 1..=9 {
+            r.put(id, ());
+        }
+        // Eight kept: 1 is gone.
+        assert!(!r.select(1));
+        assert!(r.select(2));
+        assert_eq!(r.current().map(|c| c.0), Some(2));
+        r.put(10, ());
+        // 3 went (the oldest used), 2 stays.
+        assert!(!r.select(3) && r.select(2));
+        r.put(2, ());
+        assert_eq!(r.0.len(), 8);
     }
 }
 

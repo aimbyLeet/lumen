@@ -406,6 +406,7 @@ impl NetworkVideo {
                     );
                     crate::status::streaming(&conn);
                     self.earlier.add(&self.conn.counters.lock().unwrap());
+                    self.pointer.cursor.forget(); // the new session's shape ids start anew
                     self.replaced += 1;
                     self.conn = conn;
                     self.mon.scene_of = None;

@@ -7,14 +7,23 @@
 use capture::Pointer;
 use protocol::{ControlMessage, CursorKind, CursorShape};
 
+/// Shapes kept known by id, here and in the client (`cursor::Recent` there):
+/// an animated pointer ("busy") goes round a few shapes, and each came anew —
+/// sent, and a line in the client's log each time (90 000 lines in a user's
+/// day, 2026-12-15).
+pub const RECENT_SHAPES: usize = 8;
+
 pub struct CursorFeed {
-    /// Protocol shape id: starts at 1, increments on every shape change.
+    /// The current protocol shape id.
     id: u32,
+    /// The last id given: a shape not among `recent` takes the next.
+    last_id: u32,
     /// The last shape serial of each monitor's duplication.
     serials: [Option<u32>; protocol::MAX_STREAMS as usize],
     /// The stream (monitor) the pointer was last seen on.
     owner: Option<u8>,
-    shape: Option<CursorShape>,
+    /// The latest shapes, the current one last.
+    recent: Vec<CursorShape>,
 }
 
 pub struct CursorUpdate {
@@ -27,15 +36,51 @@ impl CursorFeed {
     pub fn new() -> Self {
         CursorFeed {
             id: 0,
+            last_id: 0,
             serials: Default::default(),
             owner: None,
-            shape: None,
+            recent: Vec::new(),
         }
     }
 
-    /// The current shape, for a client that asked for `id` again.
+    /// A recent shape, for a client that asked for `id` again.
     pub fn shape(&self, id: u32) -> Option<&CursorShape> {
-        self.shape.as_ref().filter(|s| s.id == id)
+        self.recent.iter().find(|s| s.id == id)
+    }
+
+    fn current(&self) -> Option<&CursorShape> {
+        self.recent.last()
+    }
+
+    /// `shape` (its id aside) becomes current: a recent one keeps its id and
+    /// is not sent again; a new one takes the next id, to be sent.
+    fn take(&mut self, mut shape: CursorShape) -> Option<CursorShape> {
+        let same = |s: &CursorShape| {
+            (s.kind, s.width, s.height, s.pitch, s.hot_x, s.hot_y)
+                == (
+                    shape.kind,
+                    shape.width,
+                    shape.height,
+                    shape.pitch,
+                    shape.hot_x,
+                    shape.hot_y,
+                )
+                && s.data == shape.data
+        };
+        if let Some(i) = self.recent.iter().position(same) {
+            let known = self.recent.remove(i);
+            self.id = known.id;
+            self.recent.push(known);
+            return None;
+        }
+        self.last_id += 1;
+        self.id = self.last_id;
+        shape.id = self.id;
+        if self.recent.len() == RECENT_SHAPES {
+            self.recent.remove(0);
+        }
+        self.recent.push(shape.clone());
+        Some(shape)
     }
 
     /// Desktop source: the pointer the duplication of monitor `stream` (at
@@ -58,9 +103,8 @@ impl CursorFeed {
                 4 => CursorKind::MaskedColor,
                 _ => CursorKind::Color,
             };
-            self.id += 1;
             let shape = CursorShape {
-                id: self.id,
+                id: 0,
                 kind,
                 width: s.width as u16,
                 height: s.height as u16,
@@ -69,19 +113,17 @@ impl CursorFeed {
                 hot_y: s.hot_y as u16,
                 data: s.data.clone(),
             };
-            new_shape = Some(shape.clone());
-            self.shape = Some(shape);
+            new_shape = self.take(shape);
         }
         let (hx, hy) = self
-            .shape
-            .as_ref()
+            .current()
             .map_or((0, 0), |s| (i32::from(s.hot_x), i32::from(s.hot_y)));
         Some(CursorUpdate {
             new_shape,
             position: ControlMessage::CursorPosition {
                 x: origin.0 + p.x + hx,
                 y: origin.1 + p.y + hy,
-                visible: p.visible && self.shape.is_some(),
+                visible: p.visible && self.current().is_some(),
                 shape_id: self.id,
             },
         })
@@ -89,12 +131,11 @@ impl CursorFeed {
 
     /// Synthetic source: an arrow circling the centre (exercises the client's drawing).
     pub fn synthetic(&mut self, frame: u32, width: u32, height: u32) -> CursorUpdate {
-        let new_shape = self.shape.is_none().then(|| {
-            self.id = 1;
-            let s = synthetic_arrow(self.id);
-            self.shape = Some(s.clone());
-            s
-        });
+        let new_shape = if self.recent.is_empty() {
+            self.take(synthetic_arrow(0))
+        } else {
+            None
+        };
         let a = f64::from(frame) * 0.02;
         let r = f64::from(height) / 3.0;
         CursorUpdate {
@@ -175,8 +216,8 @@ mod tests {
         // Moved onto monitor 2 (at 3840, 360): monitor 1 says "not here" — ignored.
         let u = c.desktop(&pointer(true, 5, 5, 1), 1, (3840, 360)).unwrap();
         assert!(
-            u.new_shape.is_some(),
-            "its duplication's shape is new to us"
+            u.new_shape.is_none(),
+            "its duplication's shape is the one the client has"
         );
         assert_eq!(position(&u), (3846, 366, true));
         assert!(c.desktop(&pointer(false, 0, 0, 1), 0, (0, 0)).is_none());
@@ -186,5 +227,43 @@ mod tests {
         // Hidden where it is (a program hid it): hidden.
         let u = c.desktop(&pointer(false, 6, 5, 1), 1, (3840, 360)).unwrap();
         assert!(!position(&u).2);
+    }
+
+    fn shaped(serial: u32, fill: u8) -> Pointer {
+        let mut p = pointer(true, 0, 0, serial);
+        p.shape.as_mut().unwrap().data = vec![fill; 16];
+        p
+    }
+
+    fn shape_id(u: &CursorUpdate) -> u32 {
+        match u.position {
+            ControlMessage::CursorPosition { shape_id, .. } => shape_id,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn an_animated_pointer_sends_each_of_its_shapes_once() {
+        let mut c = CursorFeed::new();
+        let mut sent = Vec::new();
+        // "Busy": two shapes in turn, a new serial each time (as DXGI does).
+        for serial in 1..=60 {
+            let u = c
+                .desktop(&shaped(serial, (serial % 2) as u8), 0, (0, 0))
+                .unwrap();
+            if let Some(s) = &u.new_shape {
+                sent.push(s.id);
+            }
+            assert_eq!(shape_id(&u), 2 - serial % 2, "serial {serial}");
+        }
+        assert_eq!(sent, [1, 2]);
+        assert_eq!(c.shape(1).unwrap().data, vec![1; 16]);
+        // More shapes than kept: the oldest goes, and is new again.
+        for (serial, fill) in (61..).zip(2..=8u8) {
+            c.desktop(&shaped(serial, fill), 0, (0, 0)).unwrap();
+        }
+        assert!(c.shape(1).is_none() && c.shape(2).is_some());
+        let u = c.desktop(&shaped(100, 1), 0, (0, 0)).unwrap();
+        assert_eq!(u.new_shape.map(|s| s.id), Some(10));
     }
 }
