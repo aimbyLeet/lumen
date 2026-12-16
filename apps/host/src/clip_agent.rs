@@ -182,10 +182,8 @@ pub fn probe() -> Result<()> {
         "the helper after it: {}",
         if alive { "here" } else { "GONE" }
     );
-    // One copy may be seen twice (the writer's clipboard changes as it puts
-    // each format): every one without the DIB.
-    let fitted = [ImageFormat::Png, ImageFormat::DibV5];
-    if formats.is_empty() || formats.iter().any(|f| f[..] != fitted) || !alive {
+    // Seen once (not again as each format goes on), without the DIB.
+    if formats != [vec![ImageFormat::Png, ImageFormat::DibV5]] || !alive {
         bail!("a 4K picture does not pass the helper");
     }
     // A helper that never comes: given up on, not waited for forever.

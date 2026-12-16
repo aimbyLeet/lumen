@@ -112,11 +112,13 @@ impl Worker {
         if now == self.seen {
             return true;
         }
-        match read(self.window) {
+        let mut read_seq = now;
+        match read(self.window, &mut read_seq) {
             // Busy (another program has it open): next time.
             Err(()) => true,
             Ok(c) => {
-                self.seen = now;
+                // What was read (a copy finished meanwhile is in it).
+                self.seen = read_seq;
                 // Copied here after it: newer than the pending one.
                 self.pending = None;
                 c.is_none_or(|c| changes.send(c).is_ok())

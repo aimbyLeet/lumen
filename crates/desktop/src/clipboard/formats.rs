@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, POINT};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
@@ -84,9 +84,22 @@ fn bytes(format: u32) -> Option<Vec<u8>> {
 }
 
 /// What a change put on the clipboard: `Ok(None)` if nothing we pass on (or
-/// our own mark), `Err` if it could not be opened.
-pub(super) fn read(window: HWND) -> Result<Option<Content>, ()> {
-    if available(pending_format()) {
+/// our own mark), `Err` if it could not be opened. `seq` gets the sequence
+/// number of what was read.
+///
+/// The formats are looked at again once it is open: a program still
+/// putting its formats has it open, and a look before that sees only some
+/// of them (a picture without its DIB) — and then its next format reads as
+/// a second copy.
+pub(super) fn read(window: HWND, seq: &mut u32) -> Result<Option<Content>, ()> {
+    *seq = unsafe { GetClipboardSequenceNumber() };
+    if !anything_to_take() {
+        return Ok(None);
+    }
+    let _open = open(window, OPEN_TRIES).ok_or(())?;
+    // Nobody changes it while it is open: this number is what is read.
+    *seq = unsafe { GetClipboardSequenceNumber() };
+    if !anything_to_take() {
         return Ok(None);
     }
     let files = available(CF_HDROP);
@@ -95,10 +108,6 @@ pub(super) fn read(window: HWND) -> Result<Option<Content>, ()> {
         .into_iter()
         .filter(|f| available(f.id()))
         .collect();
-    if !files && !text && images.is_empty() {
-        return Ok(None);
-    }
-    let _open = open(window, OPEN_TRIES).ok_or(())?;
     if files {
         return Ok(read_files().map(Content::Files));
     }
@@ -110,6 +119,14 @@ pub(super) fn read(window: HWND) -> Result<Option<Content>, ()> {
         .filter_map(|f| bytes(f.id()).map(|b| (f, b)))
         .collect();
     Ok((!parts.is_empty()).then_some(Content::Image(parts)))
+}
+
+/// Something we pass on is there, not our own mark.
+fn anything_to_take() -> bool {
+    !available(pending_format())
+        && (available(CF_HDROP)
+            || available(CF_UNICODETEXT)
+            || ImageFormat::ALL.into_iter().any(|f| available(f.id())))
 }
 
 fn read_text() -> Option<String> {
