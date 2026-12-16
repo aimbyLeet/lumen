@@ -10,6 +10,8 @@ pub mod cpu;
 #[cfg(any(windows, lumen_check))]
 pub mod files;
 #[cfg(any(windows, lumen_check))]
+pub mod gpu;
+#[cfg(any(windows, lumen_check))]
 mod handle;
 #[cfg(any(windows, lumen_check))]
 pub mod hostsvc;

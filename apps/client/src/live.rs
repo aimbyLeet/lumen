@@ -183,6 +183,22 @@ fn update_extras(
     Ok(())
 }
 
+/// Checks (`--sim-no-present`): when the swapchain takes no frame.
+static NO_PRESENT: std::sync::OnceLock<(Instant, Instant)> = std::sync::OnceLock::new();
+
+/// The swapchain takes no frame from `after` from now, for `len`.
+pub fn sim_no_present(after: Duration, len: Duration) {
+    let from = Instant::now() + after;
+    let _ = NO_PRESENT.set((from, from + len));
+}
+
+/// Checks: the swapchain does not take frames now.
+fn no_present() -> bool {
+    NO_PRESENT
+        .get()
+        .is_some_and(|&(from, to)| (from..to).contains(&Instant::now()))
+}
+
 struct Live<'a> {
     presenter: &'a Presenter,
     ctx: &'a ID3D11DeviceContext,
@@ -202,7 +218,7 @@ impl Live<'_> {
     /// consumes a slot, so only then. While a new picture waits for it, nothing
     /// new is decoded.
     fn wait(&self, wake: HANDLE, extras: &[ExtraWindow]) -> bool {
-        let swapchain_first = self.dirty;
+        let swapchain_first = self.dirty && !no_present();
         let hold = self.holding();
         let handles: Vec<HANDLE> = match (swapchain_first, hold) {
             (true, Some(_)) => vec![self.presenter.waitable()],
@@ -305,8 +321,10 @@ impl Live<'_> {
         if self.error.is_some() {
             return;
         }
-        let ready =
-            || unsafe { WaitForSingleObject(self.presenter.waitable(), 0) } == WAIT_OBJECT_0;
+        let ready = || {
+            !no_present()
+                && unsafe { WaitForSingleObject(self.presenter.waitable(), 0) } == WAIT_OBJECT_0
+        };
         let r = if self.dirty && self.video.is_fresh() && ready() {
             self.update(true).and_then(|()| self.present())
         } else {

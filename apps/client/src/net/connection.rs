@@ -29,8 +29,11 @@ const MAX_DECODES_PER_CALL: usize = 4;
 /// the render loop fell behind (17 minutes of frames, 1.2 GB, 2026-11-13) and
 /// only a reconnection brought the picture back to now.
 const QUEUE_LIMIT: Duration = Duration::from_millis(500);
-/// Dropped decode queues logged one by one per connection; the rest are counted.
+/// Dropped decode queues logged one by one per connection; past them, one line
+/// a `QUEUE_DROPS_EVERY` while they go on (a user's went on for 21 minutes,
+/// 2026-12-14, and the log told nothing past its first seconds).
 const QUEUE_DROPS_LOGGED: u32 = 20;
+const QUEUE_DROPS_EVERY: Duration = Duration::from_secs(60);
 
 /// The streams (bit per stream) with an access unit waiting longer than `limit`.
 fn stale_streams(waiting: impl Iterator<Item = (u8, Duration)>, limit: Duration) -> u8 {
@@ -60,6 +63,8 @@ pub struct Connection {
     access_units: Receiver<ToDecode>,
     /// Received, not decoded yet (how far behind the render thread is).
     backlog: Mutex<VecDeque<ToDecode>>,
+    /// Past `QUEUE_DROPS_LOGGED`: when the last line was, and the drops then.
+    drops_told: Mutex<(Instant, u32)>,
     pub counters: Arc<Mutex<Counters>>,
     /// A bit per stream set on a decode error; the network thread then
     /// requests an IDR of that stream.
@@ -134,6 +139,7 @@ impl Connection {
             wake,
             access_units: to_decode_rx,
             backlog: Mutex::new(VecDeque::new()),
+            drops_told: Mutex::new((Instant::now(), 0)),
             counters,
             decode_failed,
             stop,
@@ -248,16 +254,37 @@ impl Connection {
         let mut c = self.counters.lock().unwrap();
         c.queue_drops += 1;
         c.queue_dropped += dropped as u64;
+        let gpu = || {
+            desktop::gpu::now()
+                .map(|g| format!("; {g}"))
+                .unwrap_or_default()
+        };
         if c.queue_drops <= QUEUE_DROPS_LOGGED {
             println!(
-                "decode queue: {dropped} access units dropped (the oldest waited {:.0} ms; streams {stale:#b}); a keyframe asked for{}",
+                "decode queue: {dropped} access units dropped (the oldest waited {:.0} ms; streams {stale:#b}); a keyframe asked for{}{}",
                 oldest.as_secs_f64() * 1e3,
                 if c.queue_drops == QUEUE_DROPS_LOGGED {
-                    " (more are only counted: the report at exit)"
+                    " (more: a line a minute while they go on)"
                 } else {
                     ""
-                }
+                },
+                gpu()
             );
+            if c.queue_drops == QUEUE_DROPS_LOGGED {
+                *self.drops_told.lock().unwrap() = (Instant::now(), c.queue_drops);
+            }
+        } else {
+            let mut told = self.drops_told.lock().unwrap();
+            if told.0.elapsed() >= QUEUE_DROPS_EVERY {
+                println!(
+                    "decode queue: dropped {} times in the last {:.0} s ({} in all){}",
+                    c.queue_drops - told.1,
+                    told.0.elapsed().as_secs_f64(),
+                    c.queue_drops,
+                    gpu()
+                );
+                *told = (Instant::now(), c.queue_drops);
+            }
         }
     }
 

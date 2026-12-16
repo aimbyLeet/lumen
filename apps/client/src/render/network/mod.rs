@@ -458,8 +458,11 @@ impl NetworkVideo {
         if stalled && !ended && link::host_gives_no_picture(host, Instant::now()) {
             if self.no_picture.is_none() {
                 println!(
-                    "no picture for {:.1} s, but the host answers and encodes nothing: waiting for it",
-                    self.last_frame.elapsed().as_secs_f64()
+                    "no picture for {:.1} s, but the host answers and encodes nothing: waiting for it{}",
+                    self.last_frame.elapsed().as_secs_f64(),
+                    desktop::gpu::now()
+                        .map(|g| format!("; {g}"))
+                        .unwrap_or_default()
                 );
                 self.no_picture = Some(self.last_frame);
                 if let Some(f) = feed {
@@ -490,7 +493,12 @@ impl NetworkVideo {
             return Ok(());
         }
         if rc.lost_at.is_none() {
-            println!("connection lost ({why}); reconnecting");
+            println!(
+                "connection lost ({why}); reconnecting{}",
+                desktop::gpu::now()
+                    .map(|g| format!("; {g}"))
+                    .unwrap_or_default()
+            );
             crate::status::reconnecting(why);
             let now = Instant::now();
             rc.lost_at = Some(now);
@@ -884,6 +892,9 @@ impl NetworkVideo {
         c.add(&self.earlier);
         let s = c.stats;
         let process = desktop::cpu::cpu_time(false).as_secs_f64();
+        if let Some(g) = desktop::gpu::take_summary() {
+            println!("{g}");
+        }
         println!(
             "cpu: process {process:.2} s ({:.1} % of a core), network thread {:.2} s ({:.1} %)",
             100.0 * process / secs,

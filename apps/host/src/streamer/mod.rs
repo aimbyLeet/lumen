@@ -272,8 +272,11 @@ impl Stream {
             return None;
         }
         Some(format!(
-            "monitor {monitor}: its stream has been in {stage:?} for {:.1} s",
-            held.as_secs_f64()
+            "monitor {monitor}: its stream has been in {stage:?} for {:.1} s{}",
+            held.as_secs_f64(),
+            desktop::gpu::now()
+                .map(|g| format!("; {g}"))
+                .unwrap_or_default()
         ))
     }
 

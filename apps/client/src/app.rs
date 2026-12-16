@@ -130,6 +130,10 @@ struct Args {
     /// held at once (`2000,55`: Wi-Fi hiccups seen through WG).
     #[arg(long, value_parser = parse_stall)]
     sim_stall: Option<(Duration, Duration)>,
+    /// Checks: `<after_ms>,<ms>` — the swapchain takes no frame for <ms>, <after_ms>
+    /// into the window (a screen that does not show it: off, asleep).
+    #[arg(long, value_parser = parse_window)]
+    sim_no_present: Option<(Duration, Duration)>,
     /// In a session: write "<frame> <hash>" of every decoded picture here
     /// (compare with lumen-decode --hashes of lumen-host --dump-stream).
     #[arg(long)]
@@ -520,6 +524,19 @@ fn parse_stall(s: &str) -> Result<(Duration, Duration), String> {
     Ok((Duration::from_millis(every), Duration::from_millis(len)))
 }
 
+/// `--sim-no-present 8000,20000` (after ms, for ms).
+fn parse_window(s: &str) -> Result<(Duration, Duration), String> {
+    let usage = "<after ms>,<length ms>";
+    let (after, len) = s.split_once(',').ok_or(usage)?;
+    let ms = |v: &str| {
+        v.trim()
+            .parse()
+            .map(Duration::from_millis)
+            .map_err(|_| usage)
+    };
+    Ok((ms(after)?, ms(len)?))
+}
+
 fn parse_size(s: &str) -> Result<(u32, u32)> {
     let (w, h) = s
         .split_once(['x', 'X'])
@@ -642,6 +659,10 @@ pub fn main() -> Result<()> {
                 checks: 0,
                 wrong: 0,
             });
+            desktop::gpu::start();
+            if let Some((after, len)) = args.sim_no_present {
+                crate::live::sim_no_present(after, len);
+            }
             let frames = crate::live::run(
                 &mut win,
                 &presenter,

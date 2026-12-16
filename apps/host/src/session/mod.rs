@@ -53,6 +53,8 @@ pub fn run(
     inc: &IncomingSession,
 ) -> Result<End> {
     let started = (Instant::now(), desktop::cpu::cpu_time(false));
+    desktop::gpu::start();
+    let _ = desktop::gpu::take_summary(); // the summary covers this session
     let mut s = Session::start(st, link, adm, agent, inc)?;
     let end = s.stream();
     s.finish(&end);
@@ -62,6 +64,9 @@ pub fn run(
         "cpu: {cpu:.2} s in {secs:.1} s ({:.1} % of a core)",
         100.0 * cpu / secs
     );
+    if let Some(g) = desktop::gpu::take_summary() {
+        println!("{g}");
+    }
     end
 }
 
@@ -145,11 +150,14 @@ impl Session<'_> {
         // took the host for unreachable, 2026-12-15).
         if took > SLOW_END {
             println!(
-                "session end took {:.1} s: streams {:.1} s, sound {:.1} s, control {:.1} s",
+                "session end took {:.1} s: streams {:.1} s, sound {:.1} s, control {:.1} s{}",
                 took.as_secs_f64(),
                 streams.as_secs_f64(),
                 audio.as_secs_f64(),
-                t2.elapsed().as_secs_f64()
+                t2.elapsed().as_secs_f64(),
+                desktop::gpu::now()
+                    .map(|g| format!("; {g}"))
+                    .unwrap_or_default()
             );
         }
         let Some((input, rejected)) = control else {
