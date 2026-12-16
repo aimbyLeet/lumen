@@ -78,6 +78,82 @@ pub struct Counters {
     pub fec_permille: u16,
 }
 
+impl Counters {
+    /// The network thread's numbers into the shared ones (`self`): what the
+    /// render thread counts there — decoded frames, decode errors, dropped
+    /// decode queues — stays. Copying the whole struct reset the queue drops
+    /// every publish: their log lines were never capped and the report never
+    /// had them (a user's log: 1724 lines in a session, 2026-12-14).
+    pub fn publish(&mut self, net: &Counters) {
+        let mut next = *net;
+        next.stats.frames_decoded = self.stats.frames_decoded;
+        next.decode_errors = self.decode_errors;
+        next.queue_drops = self.queue_drops;
+        next.queue_dropped = self.queue_dropped;
+        *self = next;
+    }
+
+    /// Adds what `c` counted up (a connection a reconnection replaced): the
+    /// window's report covers all of its connections. Rates, the clock and
+    /// what was asked last stay as they are.
+    pub fn add(&mut self, c: &Counters) {
+        let (s, o) = (&mut self.stats, &c.stats);
+        s.packets_received += o.packets_received;
+        s.packets_lost += o.packets_lost;
+        s.fec_recovered += o.fec_recovered;
+        s.frames_decoded += o.frames_decoded;
+        s.frames_dropped += o.frames_dropped;
+        s.keyframes_requested += o.keyframes_requested;
+        s.recoveries_requested += o.recoveries_requested;
+        self.bytes += c.bytes;
+        self.frames_lost += c.frames_lost;
+        self.decode_errors += c.decode_errors;
+        self.queue_drops += c.queue_drops;
+        self.queue_dropped += c.queue_dropped;
+        self.inputs_sent += c.inputs_sent;
+        self.inputs_resent += c.inputs_resent;
+        self.rejected += c.rejected;
+        self.net_cpu += c.net_cpu;
+    }
+}
+
+#[cfg(test)]
+mod counters_tests {
+    use super::Counters;
+
+    #[test]
+    fn publishing_keeps_what_the_render_thread_counts() {
+        let mut shared = Counters::default();
+        shared.stats.frames_decoded = 10;
+        shared.decode_errors = 1;
+        shared.queue_drops = 25;
+        shared.queue_dropped = 800;
+        let mut net = Counters::default();
+        net.stats.packets_received = 5000;
+        net.frames_lost = 2;
+        shared.publish(&net);
+        assert_eq!(shared.stats.packets_received, 5000);
+        assert_eq!(shared.frames_lost, 2);
+        assert_eq!(shared.stats.frames_decoded, 10);
+        assert_eq!(shared.decode_errors, 1);
+        assert_eq!((shared.queue_drops, shared.queue_dropped), (25, 800));
+    }
+
+    #[test]
+    fn connections_add_up() {
+        let mut first = Counters::default();
+        first.stats.frames_decoded = 1000;
+        first.queue_drops = 3;
+        first.bytes = 1 << 20;
+        let mut total = Counters::default();
+        total.add(&first);
+        total.add(&first);
+        assert_eq!(total.stats.frames_decoded, 2000);
+        assert_eq!(total.queue_drops, 6);
+        assert_eq!(total.bytes, 2 << 20);
+    }
+}
+
 /// The host's monitors as it said last (`Monitors`: generation, list), shared
 /// by the network thread and the render thread.
 pub type HostMonitors = Arc<Mutex<Option<(u32, Vec<Monitor>)>>>;

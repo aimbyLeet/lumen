@@ -21,7 +21,7 @@ use pointer::Pointer;
 use views::MonitorView;
 use windows::Win32::Foundation::HANDLE;
 
-use crate::net::{Connection, CursorEvent, Decoded, Pick};
+use crate::net::{Connection, Counters, CursorEvent, Decoded, Pick};
 use gpu_convert::Yuv420ToRgb10;
 use signal::ClientSession;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -187,6 +187,10 @@ struct Checks {
 pub struct NetworkVideo {
     conn: Connection,
     reconnect: Option<Reconnect>,
+    /// What the connections a reconnection replaced counted, and how many
+    /// there were: the report covers the window, not its last connection.
+    earlier: Counters,
+    replaced: u32,
     /// When the last picture was decoded (stall detection).
     last_frame: Instant,
     dec: Decoding,
@@ -230,6 +234,8 @@ impl NetworkVideo {
         Ok(NetworkVideo {
             conn,
             reconnect,
+            earlier: Counters::default(),
+            replaced: 0,
             last_frame: Instant::now(),
             dec: Decoding {
                 device: device.clone(),
@@ -395,6 +401,8 @@ impl NetworkVideo {
                         session.id
                     );
                     crate::status::streaming(&conn);
+                    self.earlier.add(&self.conn.counters.lock().unwrap());
+                    self.replaced += 1;
                     self.conn = conn;
                     self.mon.scene_of = None;
                     rc.session = Some(session);
@@ -841,7 +849,8 @@ impl NetworkVideo {
     /// Prints the session's statistics at exit.
     pub fn report(&mut self) {
         let secs = self.stats.started.elapsed().as_secs_f64();
-        let c = *self.conn.counters.lock().unwrap();
+        let mut c = *self.conn.counters.lock().unwrap();
+        c.add(&self.earlier);
         let s = c.stats;
         let process = desktop::cpu::cpu_time(false).as_secs_f64();
         println!(
@@ -851,7 +860,12 @@ impl NetworkVideo {
             100.0 * c.net_cpu.as_secs_f64() / secs
         );
         println!(
-            "network: {} pkts ({:.1} Mbit/s), {} pkts lost, {} frames lost, {} recovered by FEC, {} failed decryption",
+            "network{}: {} pkts ({:.1} Mbit/s), {} pkts lost, {} frames lost, {} recovered by FEC, {} failed decryption",
+            if self.replaced > 0 {
+                format!(" ({} connections)", self.replaced + 1)
+            } else {
+                String::new()
+            },
             s.packets_received,
             c.bytes as f64 * 8.0 / secs / 1e6,
             s.packets_lost,

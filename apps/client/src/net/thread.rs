@@ -551,10 +551,7 @@ impl NetLoop {
             .saturating_sub(self.host_seq.seen) as u32;
         c.stats.fec_recovered = rs.frames_recovered as u32;
         c.frames_lost = rs.frames_lost as u32;
-        let mut shared = self.shared.counters.lock().unwrap();
-        c.stats.frames_decoded = shared.stats.frames_decoded;
-        c.decode_errors = shared.decode_errors;
-        *shared = *c;
+        self.shared.counters.lock().unwrap().publish(c);
     }
 
     /// Remembers the pacing / parity asked of the host (the overlay shows them).

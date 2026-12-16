@@ -29,6 +29,8 @@ const MAX_DECODES_PER_CALL: usize = 4;
 /// the render loop fell behind (17 minutes of frames, 1.2 GB, 2026-11-13) and
 /// only a reconnection brought the picture back to now.
 const QUEUE_LIMIT: Duration = Duration::from_millis(500);
+/// Dropped decode queues logged one by one per connection; the rest are counted.
+const QUEUE_DROPS_LOGGED: u32 = 20;
 
 /// The streams (bit per stream) with an access unit waiting longer than `limit`.
 fn stale_streams(waiting: impl Iterator<Item = (u8, Duration)>, limit: Duration) -> u8 {
@@ -246,10 +248,15 @@ impl Connection {
         let mut c = self.counters.lock().unwrap();
         c.queue_drops += 1;
         c.queue_dropped += dropped as u64;
-        if c.queue_drops <= 20 {
+        if c.queue_drops <= QUEUE_DROPS_LOGGED {
             println!(
-                "decode queue: {dropped} access units dropped (the oldest waited {:.0} ms; streams {stale:#b}); a keyframe asked for",
-                oldest.as_secs_f64() * 1e3
+                "decode queue: {dropped} access units dropped (the oldest waited {:.0} ms; streams {stale:#b}); a keyframe asked for{}",
+                oldest.as_secs_f64() * 1e3,
+                if c.queue_drops == QUEUE_DROPS_LOGGED {
+                    " (more are only counted: the report at exit)"
+                } else {
+                    ""
+                }
             );
         }
     }
