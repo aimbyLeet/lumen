@@ -3,7 +3,7 @@
 # client device (no set at the service yet: the host asks).
 #   tools\headless-hub-path.ps1 -Data client3
 param([string]$Name = "hub", [string]$Data = "client2", [string]$Answer = '{"cmd":"monitor_choice","width":1920,"height":1080,"scale":100}', [int]$Frames = 300)
-$rel = "C:\dev\lumen\target\release"; $d = "C:\dev\lumen\bench-out\headless\svc"
+$root = Split-Path -Parent $PSScriptRoot; $rel = "$root\target\release"; $d = "$root\bench-out\headless\svc"
 $token = ((& "$rel\lumen-host.exe" registration show) -match "^token: " | Select-Object -First 1) -replace "^token: ", ""
 function Srv { & "$rel\lumen-server.exe" --db "$d\lumen.db" @args }
 New-Item -ItemType Directory -Force "$d\$Data" | Out-Null

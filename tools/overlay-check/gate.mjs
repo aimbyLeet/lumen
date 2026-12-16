@@ -5,10 +5,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, openSync, readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const script = "C:/dev/lumen/tools/overlay-check";
-const here = "C:/dev/lumen/bench-out/overlay-check";
-const rel = "C:/dev/lumen/target/release";
+const root = fileURLToPath(new URL("../..", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
+const script = `${root}/tools/overlay-check`;
+const here = `${root}/bench-out/overlay-check`;
+const rel = `${root}/target/release`;
 const d = join(here, "gate");
 const out = join(here, "shots");
 const web = join(d, "wv");

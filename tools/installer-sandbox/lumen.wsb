@@ -1,16 +1,17 @@
 <!-- Windows Sandbox for the installer checks.
      Before: tools\installer-sandbox\build.ps1 (test installers into bench-out\sandbox\setup).
-     The tests start at logon; the report: bench-out\sandbox\results\report.txt. -->
+     The tests start at logon; the report: bench-out\sandbox\results\report.txt.
+     A template ({root} = the workspace): start it with tools\installer-sandbox\start.ps1 lumen. -->
 <Configuration>
   <Networking>Enable</Networking>
   <MappedFolders>
     <MappedFolder>
-      <HostFolder>C:\dev\lumen\tools\installer-sandbox</HostFolder>
+      <HostFolder>{root}\tools\installer-sandbox</HostFolder>
       <SandboxFolder>C:\LumenTests</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
     <MappedFolder>
-      <HostFolder>C:\dev\lumen\bench-out\sandbox</HostFolder>
+      <HostFolder>{root}\bench-out\sandbox</HostFolder>
       <SandboxFolder>C:\LumenOut</SandboxFolder>
       <ReadOnly>false</ReadOnly>
     </MappedFolder>

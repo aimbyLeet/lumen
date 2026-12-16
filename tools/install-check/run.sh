@@ -7,9 +7,11 @@
 # installed by the guide of 0.6.7, dist\lumen-server-0.6.7.tar.gz, updated by the test archive).
 # Containers stay (lt-<scenario>) for a look: docker rm -f -v lt-lan ...; the test images: docker rmi lumen-server:0.6.8-test ...
 S="$(cd "$(dirname "$0")" && pwd)"
-cd /c/dev/lumen || exit 1
+ROOT="$(cd "$S/../.." && pwd)"
+W="$(cygpath -w "$ROOT")"
+cd "$ROOT" || exit 1
 if [ "$1" = build ]; then
-    MSYS_NO_PATHCONV=1 docker run --rm -v "C:\\dev\\lumen\\deploy\\server:/mnt:ro" koalaman/shellcheck -x install.sh entrypoint.sh && echo SHELLCHECK-CLEAN || exit 1
+    MSYS_NO_PATHCONV=1 docker run --rm -v "$W\\deploy\\server:/mnt:ro" koalaman/shellcheck -x install.sh entrypoint.sh && echo SHELLCHECK-CLEAN || exit 1
     for v in 0.6.8-test 0.6.9-test; do
         powershell.exe -NoProfile -Command "& .\deploy\build-server.ps1 -Version $v -Dist bench-out\srv *>&1 | Select-Object -Last 1" | grep -a tar.gz
     done
@@ -17,6 +19,6 @@ if [ "$1" = build ]; then
 fi
 name=lt-$1
 docker rm -f -v "$name" >/dev/null 2>&1
-MSYS_NO_PATHCONV=1 docker run -d --privileged --name "$name" -v "C:\\dev\\lumen\\bench-out\\srv:/arch:ro" \
-    -v "C:\\dev\\lumen\\dist:/dist:ro" -v "$(cygpath -w "$S"):/t:ro" -v /var/lib/docker "ubuntu:$2" sleep infinity >/dev/null
+MSYS_NO_PATHCONV=1 docker run -d --privileged --name "$name" -v "$W\\bench-out\\srv:/arch:ro" \
+    -v "$W\\dist:/dist:ro" -v "$(cygpath -w "$S"):/t:ro" -v /var/lib/docker "ubuntu:$2" sleep infinity >/dev/null
 MSYS_NO_PATHCONV=1 docker exec "$name" bash "/t/t-$1.sh" 2>&1 | grep -av debconf

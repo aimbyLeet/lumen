@@ -6,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 if (process.argv[2] === "compare") {
   const [a, b] = process.argv.slice(3);
@@ -27,7 +28,7 @@ const out = process.argv[2];
 const langAt = process.argv.indexOf("--lang");
 /** Added to every page's address; the snapshots' names stay the same, so that languages compare with the old ones. */
 const langQuery = `&lang=${langAt > 0 ? process.argv[langAt + 1] : "en"}`;
-const web = "C:/dev/lumen/web";
+const web = fileURLToPath(new URL("../../web", import.meta.url)).replace(/\\/g, "/").replace(/\/$/, "");
 const edge = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
 const PORT = 9351;
 const profile = join(process.env.TEMP, `lumen-snap-${process.pid}`);

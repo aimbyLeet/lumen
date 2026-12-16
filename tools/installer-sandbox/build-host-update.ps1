@@ -3,9 +3,11 @@
 # then put back byte for byte), their installers, lumen-client.exe of the middle one (a newer client),
 # lumen-server.exe of this code. Out: bench-out\sandbox\host-update\ (setup\, client\, server\).
 # The service holds target\release\lumen-host.exe: stop it first. Needs Inno Setup and the VDD package.
-param([string[]]$Versions = @('0.6.90', '0.6.91', '0.6.92'), [string]$VddPackage = 'C:\dev\lumen-vdd\build\package')
+param([string[]]$Versions = @('0.6.90', '0.6.91', '0.6.92'), [string]$VddPackage = '')
 $ErrorActionPreference = 'Continue'
 . "$PSScriptRoot\common.ps1"
+# The VDD package: the vendored one, or -VddPackage <lumen-vdd>\build\package.
+if (-not $VddPackage) { $VddPackage = "$root\third_party\lumen-vdd" }
 $out = "$root\bench-out\sandbox\host-update"
 Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$out\setup", "$out\server", "$out\client" | Out-Null

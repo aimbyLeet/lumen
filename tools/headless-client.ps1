@@ -2,7 +2,7 @@
 # bench-out\headless\svc, approved as the admin would. -KillAfterSec: cut it off (the session is lost, not closed).
 #   tools\headless-client.ps1 -Name run1 -ClientArgs "--frames 300 --monitor-choice 2560x1440@100"
 param([string]$Name, [string]$ClientArgs, [int]$KillAfterSec = 0, [int]$TimeoutSec = 90, [string]$Data = "client")
-$rel = "C:\dev\lumen\target\release"; $d = "C:\dev\lumen\bench-out\headless\svc"
+$root = Split-Path -Parent $PSScriptRoot; $rel = "$root\target\release"; $d = "$root\bench-out\headless\svc"
 $token = ((& "$rel\lumen-host.exe" registration show) -match "^token: " | Select-Object -First 1) -replace "^token: ", ""
 function Srv { & "$rel\lumen-server.exe" --db "$d\lumen.db" @args }
 $env:LUMEN_DATA = "$d\$Data"

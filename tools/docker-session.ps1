@@ -5,7 +5,7 @@
 #   tools\docker-session.ps1 -Version 0.5.1
 param([string]$Version = "0.5.1", [string]$ClientArgs = "--borderless --frames 600")
 $ErrorActionPreference = "Continue"
-$root = "C:\dev\lumen"
+$root = Split-Path -Parent $PSScriptRoot
 $rel = "$root\target\release"
 $d = "$root\bench-out\docker"
 Get-Process lumen-client, lumen-host, lumen-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$rel\*" } | Stop-Process -Force -ErrorAction SilentlyContinue

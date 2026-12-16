@@ -1,15 +1,16 @@
 <!-- Windows Sandbox: Lumen Client updating itself from its server.
-     Before: tools\installer-sandbox\build-client-update.ps1. The report: bench-out\sandbox\results\client-update.txt. -->
+     Before: tools\installer-sandbox\build-client-update.ps1. The report: bench-out\sandbox\results\client-update.txt.
+     A template ({root} = the workspace): start it with tools\installer-sandbox\start.ps1 client-update. -->
 <Configuration>
   <Networking>Enable</Networking>
   <MappedFolders>
     <MappedFolder>
-      <HostFolder>C:\dev\lumen\tools\installer-sandbox</HostFolder>
+      <HostFolder>{root}\tools\installer-sandbox</HostFolder>
       <SandboxFolder>C:\LumenTests</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
     <MappedFolder>
-      <HostFolder>C:\dev\lumen\bench-out\sandbox</HostFolder>
+      <HostFolder>{root}\bench-out\sandbox</HostFolder>
       <SandboxFolder>C:\LumenOut</SandboxFolder>
       <ReadOnly>false</ReadOnly>
     </MappedFolder>
