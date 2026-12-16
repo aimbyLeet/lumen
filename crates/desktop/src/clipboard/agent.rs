@@ -13,13 +13,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-use super::{Ask, Clipboard, Content, IMAGE_LIMIT, ImageFormat, POLL};
+use super::{Ask, Clipboard, Content, IMAGE_LIMIT, ImageFormat, POLL, fit_image};
 
 mod frame {
     pub const CHANGE: u8 = 0;
     pub const SET: u8 = 1;
     pub const DONE: u8 = 2;
+    /// Not on the pipe: a frame too long to take, read past and dropped.
+    pub const SKIPPED: u8 = u8::MAX;
 }
+
+/// The longest frame taken: a picture of [`IMAGE_LIMIT`], a little more for
+/// its header.
+const FRAME_LIMIT: usize = IMAGE_LIMIT + (1 << 20);
 
 fn write_frame(w: &mut impl Write, kind: u8, id: u32, body: &[u8]) -> std::io::Result<()> {
     let mut f = Vec::with_capacity(9 + body.len());
@@ -31,14 +37,19 @@ fn write_frame(w: &mut impl Write, kind: u8, id: u32, body: &[u8]) -> std::io::R
     w.flush()
 }
 
-/// The next frame: `(kind, id, body)`; `None` when the pipe closed.
+/// The next frame: `(kind, id, body)`; `None` when the pipe closed (or is
+/// broken). A frame longer than [`FRAME_LIMIT`] is read past: `SKIPPED`,
+/// its length as the id — the pipe goes on.
 fn read_frame(r: &mut impl Read) -> Option<(u8, u32, Vec<u8>)> {
     let mut len = [0u8; 4];
     r.read_exact(&mut len).ok()?;
     let len = u32::from_le_bytes(len) as usize;
-    // A picture of 64 MB at most, a little more for its header.
-    if !(5..=(IMAGE_LIMIT + (1 << 20))).contains(&len) {
+    if len < 5 {
         return None;
+    }
+    if len > FRAME_LIMIT {
+        let skipped = std::io::copy(&mut r.take(len as u64), &mut std::io::sink()).ok()?;
+        return (skipped == len as u64).then_some((frame::SKIPPED, len as u32, Vec::new()));
     }
     let mut f = vec![0u8; len];
     r.read_exact(&mut f).ok()?;
@@ -128,23 +139,37 @@ impl Clipboard {
         let (changes_tx, changes) = mpsc::channel();
         let (asks, asks_rx) = mpsc::channel::<Ask>();
         let waiting = Waiting::default();
+        let gone = Arc::new(AtomicBool::new(false));
         {
             let waiting = waiting.clone();
+            let gone = gone.clone();
             // Ends when the agent's end closes.
             std::thread::Builder::new()
                 .name("clip-agent reader".into())
-                .spawn(move || read_agent(up, &changes_tx, &waiting))
+                .spawn(move || {
+                    read_agent(up, &changes_tx, &waiting);
+                    gone.store(true, Ordering::Relaxed);
+                    // Asks still waiting will not be answered.
+                    waiting.lock().unwrap().clear();
+                })
                 .expect("spawn the clip-agent reader");
         }
-        let thread = std::thread::Builder::new()
-            .name("clip-agent writer".into())
-            .spawn(move || write_agent(down, asks_rx, &waiting))
-            .expect("spawn the clip-agent writer");
+        let thread = {
+            let gone = gone.clone();
+            std::thread::Builder::new()
+                .name("clip-agent writer".into())
+                .spawn(move || {
+                    write_agent(down, asks_rx, &waiting);
+                    gone.store(true, Ordering::Relaxed);
+                })
+                .expect("spawn the clip-agent writer")
+        };
         Clipboard {
             changes,
             asks,
             window: 0,
             thread: Some(thread),
+            gone: Some(gone),
         }
     }
 }
@@ -165,6 +190,10 @@ fn read_agent(mut up: File, changes: &Sender<Content>, waiting: &Waiting) {
                     let _ = done.send(body.first() == Some(&1));
                 }
             }
+            frame::SKIPPED => eprintln!(
+                "clipboard: a copy of {:.1} MB from the clip-agent is too big: not passed on",
+                f64::from(id) / f64::from(1u32 << 20)
+            ),
             _ => {}
         }
     }
@@ -189,16 +218,22 @@ fn write_agent(mut down: File, asks: Receiver<Ask>, waiting: &Waiting) {
 }
 
 /// A change as the host must see it: it does not see this user's network
-/// drive letters (`crate::netpath`).
-fn as_the_host_sees(c: Content) -> Content {
+/// drive letters (`crate::netpath`); a picture's formats fit the pipe and
+/// the session (`fit_image`: a 4K one without its `CF_DIB`). `None`: a
+/// picture with nothing that fits.
+fn as_the_host_sees(c: Content) -> Option<Content> {
     match c {
-        Content::Files(paths) => Content::Files(
+        Content::Files(paths) => Some(Content::Files(
             paths
                 .iter()
                 .map(|p| crate::netpath::network_path(p))
                 .collect(),
-        ),
-        c => c,
+        )),
+        Content::Image(parts) => {
+            let parts = fit_image(parts);
+            (!parts.is_empty()).then_some(Content::Image(parts))
+        }
+        c => Some(c),
     }
 }
 
@@ -232,8 +267,8 @@ pub fn serve_agent(up: File, mut down: File) -> Result<(), String> {
                 return Ok(());
             }
         }
-        for c in board.changes() {
-            if send(frame::CHANGE, 0, &encode_content(&as_the_host_sees(c))).is_err() {
+        for c in board.changes().into_iter().filter_map(as_the_host_sees) {
+            if send(frame::CHANGE, 0, &encode_content(&c)).is_err() {
                 return Ok(());
             }
         }
@@ -269,5 +304,40 @@ mod tests {
             read_frame(&mut pipe.as_slice()),
             Some((frame::SET, 42, vec![1, 2]))
         );
+    }
+
+    #[test]
+    fn a_frame_too_long_is_skipped_and_the_pipe_goes_on() {
+        let mut pipe = Vec::new();
+        let big = vec![7u8; FRAME_LIMIT];
+        write_frame(&mut pipe, frame::CHANGE, 0, &big).unwrap();
+        write_frame(&mut pipe, frame::DONE, 5, &[1]).unwrap();
+        let mut r = pipe.as_slice();
+        assert_eq!(
+            read_frame(&mut r),
+            Some((frame::SKIPPED, (FRAME_LIMIT + 5) as u32, vec![]))
+        );
+        assert_eq!(read_frame(&mut r), Some((frame::DONE, 5, vec![1])));
+        assert_eq!(read_frame(&mut r), None, "closed");
+        // Cut short: closed, not skipped.
+        let mut cut = Vec::new();
+        write_frame(&mut cut, frame::CHANGE, 0, &big).unwrap();
+        cut.truncate(1000);
+        assert_eq!(read_frame(&mut cut.as_slice()), None);
+    }
+
+    #[test]
+    fn a_4k_copy_reaches_the_host_without_its_dib() {
+        let raster = 3840 * 2160 * 4;
+        let png = (ImageFormat::Png, vec![1; 8_700_000]);
+        let v5 = (ImageFormat::DibV5, vec![2; raster + 124]);
+        let dib = (ImageFormat::Dib, vec![3; raster + 40]);
+        let seen = as_the_host_sees(Content::Image(vec![png.clone(), v5.clone(), dib]));
+        let seen = seen.expect("a picture");
+        assert!(encode_content(&seen).len() + 5 <= FRAME_LIMIT);
+        assert_eq!(seen, Content::Image(vec![png, v5]));
+        // Nothing that fits: nothing goes.
+        let huge = (ImageFormat::Dib, vec![0; IMAGE_LIMIT + 1]);
+        assert_eq!(as_the_host_sees(Content::Image(vec![huge])), None);
     }
 }

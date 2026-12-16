@@ -24,6 +24,8 @@ mod sync;
 mod thread;
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -86,20 +88,38 @@ impl Content {
 }
 
 /// A picture copied goes to the other side if its formats come to at most
-/// this much (a 4K picture as a DIB is 33 MB); a bigger one goes as PNG only,
+/// this much (a 4K picture as a DIB is 33 MB); a bigger one goes without its
+/// `CF_DIB` (Windows makes it from the `CF_DIBV5` on a paste), or as PNG only,
 /// if it has one that fits.
 pub const IMAGE_LIMIT: usize = 64 << 20;
 
-/// A picture's formats that go: all of them, or the PNG alone if all are
-/// too much (or nothing).
-pub fn image_to_send(parts: Vec<(ImageFormat, Vec<u8>)>) -> Vec<(u8, Vec<u8>)> {
-    let total: usize = parts.iter().map(|(_, b)| b.len()).sum();
-    if total <= IMAGE_LIMIT {
-        return parts.into_iter().map(|(f, b)| (f as u8, b)).collect();
+/// A picture's formats that fit [`IMAGE_LIMIT`]: all of them; or, too much,
+/// without `CF_DIB` when there is a `CF_DIBV5` (the same pixels: Windows
+/// makes one from the other); or the PNG alone; or nothing. No format is
+/// changed: the ones kept go byte for byte.
+pub fn fit_image(parts: Vec<(ImageFormat, Vec<u8>)>) -> Vec<(ImageFormat, Vec<u8>)> {
+    let total = |p: &[(ImageFormat, Vec<u8>)]| p.iter().map(|(_, b)| b.len()).sum::<usize>();
+    if total(&parts) <= IMAGE_LIMIT {
+        return parts;
+    }
+    let has_v5 = parts.iter().any(|(f, _)| *f == ImageFormat::DibV5);
+    let parts: Vec<_> = parts
+        .into_iter()
+        .filter(|(f, _)| !(has_v5 && *f == ImageFormat::Dib))
+        .collect();
+    if total(&parts) <= IMAGE_LIMIT {
+        return parts;
     }
     parts
         .into_iter()
         .filter(|(f, b)| *f == ImageFormat::Png && b.len() <= IMAGE_LIMIT)
+        .collect()
+}
+
+/// [`fit_image`], as the files service takes it (format numbers).
+pub fn image_to_send(parts: Vec<(ImageFormat, Vec<u8>)>) -> Vec<(u8, Vec<u8>)> {
+    fit_image(parts)
+        .into_iter()
         .map(|(f, b)| (f as u8, b))
         .collect()
 }
@@ -117,6 +137,8 @@ pub struct Clipboard {
     /// The thread's window (`HWND` is not `Send`): woken through it.
     window: isize,
     thread: Option<JoinHandle<()>>,
+    /// Over pipes: set once the `clip-agent` is gone.
+    gone: Option<Arc<AtomicBool>>,
 }
 
 impl Clipboard {
@@ -138,7 +160,16 @@ impl Clipboard {
             asks,
             window,
             thread: Some(thread),
+            gone: None,
         })
+    }
+
+    /// The `clip-agent` behind it is gone: nothing reaches the clipboard
+    /// any more (never so for this process's own clipboard).
+    pub fn is_gone(&self) -> bool {
+        self.gone
+            .as_ref()
+            .is_some_and(|g| g.load(Ordering::Relaxed))
     }
 
     /// Copied here since the last call (not what [`set`](Self::set) wrote).
@@ -270,5 +301,25 @@ mod tests {
             (ImageFormat::Dib, big),
         ]);
         assert_eq!(sent, vec![(ImageFormat::Png as u8, vec![1; 10])]);
+    }
+
+    #[test]
+    fn a_4k_picture_goes_without_its_dib() {
+        // A 4K screenshot: PNG 8.7 MB, DIBV5 and DIB 33 MB each (75 MB).
+        let raster = 3840 * 2160 * 4;
+        let png = (ImageFormat::Png, vec![1; 8_700_000]);
+        let v5 = (ImageFormat::DibV5, vec![2; raster + 124]);
+        let dib = (ImageFormat::Dib, vec![3; raster + 40]);
+        let kept = fit_image(vec![png.clone(), v5.clone(), dib.clone()]);
+        assert_eq!(kept, vec![png.clone(), v5]);
+        // No DIBV5: the DIB is the only raster, it stays.
+        assert_eq!(fit_image(vec![png.clone(), dib.clone()]), vec![png, dib]);
+        // Small ones: all formats, as they are.
+        let small = vec![
+            (ImageFormat::Png, vec![1; 10]),
+            (ImageFormat::DibV5, vec![2; 10]),
+            (ImageFormat::Dib, vec![3; 10]),
+        ];
+        assert_eq!(fit_image(small.clone()), small);
     }
 }

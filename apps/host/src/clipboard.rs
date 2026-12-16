@@ -4,10 +4,10 @@
 //! client as `ControlMessage::Clipboard`, reliable and windowed.
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use desktop::clipboard::{ClipSync, Clipboard, Content, Write, image_to_send, on_files_event};
 use desktop::files::{Cmd, Event};
@@ -35,7 +35,18 @@ pub struct HostClipboard {
     pub copies: Vec<Content>,
     /// Pastes in the client's input (a big set of the client's comes then).
     keys: PasteKeys,
+    /// A new `clip-agent` on its way, in place of one that is gone.
+    restarting: Option<Receiver<Option<Clipboard>>>,
+    /// When to try starting one again after a failed try, and the wait after
+    /// the next failure.
+    next_try: Instant,
+    retry: Duration,
 }
+
+/// The first wait after a failed restart of the `clip-agent`; doubled after
+/// each failure up to [`RETRY_MAX`].
+const RETRY: Duration = Duration::from_secs(10);
+const RETRY_MAX: Duration = Duration::from_secs(300);
 
 impl HostClipboard {
     /// `real`: on the clipboard; otherwise a dry run (texts only logged: the
@@ -65,7 +76,53 @@ impl HostClipboard {
             next_set: 1,
             copies: Vec::new(),
             keys: PasteKeys::default(),
+            restarting: None,
+            next_try: Instant::now(),
+            retry: RETRY,
         })
+    }
+
+    /// A `clip-agent` that is gone (a broken pipe) is started again, on a
+    /// thread of its own (it may take seconds): the session keeps its
+    /// clipboard without a reconnect.
+    fn keep_agent(&mut self, now: Instant) {
+        if let Some(rx) = &self.restarting {
+            let board = match rx.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                Ok(board) => board,
+                Err(TryRecvError::Disconnected) => None,
+            };
+            self.restarting = None;
+            match board {
+                Some(board) => {
+                    println!("clipboard: the clip-agent is started again");
+                    self.sync.replace_board(board);
+                    self.retry = RETRY;
+                }
+                None => {
+                    eprintln!(
+                        "clipboard: the clip-agent did not start again: next try in {} s",
+                        self.retry.as_secs()
+                    );
+                    self.next_try = now + self.retry;
+                    self.retry = (self.retry * 2).min(RETRY_MAX);
+                }
+            }
+            return;
+        }
+        if self.sync.board_gone() && now >= self.next_try {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("clip-agent restart".into())
+                .spawn(move || {
+                    let _ = tx.send(crate::clip_agent::start());
+                });
+            if spawned.is_ok() {
+                self.restarting = Some(rx);
+            } else {
+                self.next_try = now + self.retry;
+            }
+        }
     }
 
     /// A piece from the client's input stream.
@@ -100,6 +157,7 @@ impl HostClipboard {
     /// What to send the client now: pieces of a new local text, resends.
     /// Files and pictures go to the files service.
     pub fn due(&mut self, now: Instant) -> Vec<ControlMessage> {
+        self.keep_agent(now);
         let content = match self.script.next() {
             Some(i) => Some(Content::Text(script_text(i))),
             None if !self.copies.is_empty() => Some(self.copies.remove(0)),

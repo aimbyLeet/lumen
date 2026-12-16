@@ -134,7 +134,7 @@ fn start_with(sid: &str, launch: impl FnOnce(&str) -> Result<()>) -> Result<Clip
 /// `lumen-host clip-probe --agent`: the helper started as this user, a
 /// text through it onto the clipboard, files from the clipboard back.
 pub fn probe() -> Result<()> {
-    use desktop::clipboard::Content;
+    use desktop::clipboard::{Content, ImageFormat};
     let sid = crate::user_files::process_sid();
     let board = start_with(&sid, |cmd| {
         // `cmd` is "<exe>" clip-agent --pipe "<base>": the same, directly.
@@ -162,6 +162,32 @@ pub fn probe() -> Result<()> {
     if !(written && seen.contains(&text) && up.contains(&files)) {
         bail!("the helper does not pass the clipboard");
     }
+    // A 4K picture with all three formats (75 MB, more than a pipe frame):
+    // it comes without its DIB, and the helper is still there after it.
+    let picture = probe_4k_picture();
+    local.set(picture);
+    std::thread::sleep(Duration::from_millis(1500));
+    let formats: Vec<Vec<ImageFormat>> = board
+        .changes()
+        .into_iter()
+        .filter_map(|c| match c {
+            Content::Image(parts) => Some(parts.into_iter().map(|(f, _)| f).collect()),
+            _ => None,
+        })
+        .collect();
+    println!("a 4K picture through the helper: formats {formats:?}");
+    let after = Content::Text("lumen clip-agent: after the 4K picture".into());
+    let alive = !board.is_gone() && board.set(after);
+    println!(
+        "the helper after it: {}",
+        if alive { "here" } else { "GONE" }
+    );
+    // One copy may be seen twice (the writer's clipboard changes as it puts
+    // each format): every one without the DIB.
+    let fitted = [ImageFormat::Png, ImageFormat::DibV5];
+    if formats.is_empty() || formats.iter().any(|f| f[..] != fitted) || !alive {
+        bail!("a 4K picture does not pass the helper");
+    }
     // A helper that never comes: given up on, not waited for forever.
     let t = std::time::Instant::now();
     let none = start_with(&sid, |_| Ok(()));
@@ -179,6 +205,32 @@ pub fn probe() -> Result<()> {
     }
     println!("RESULT: ok");
     Ok(())
+}
+
+/// A 3840×2160 picture as a screenshot tool copies it: PNG (its bytes are
+/// not looked at), `CF_DIBV5` and `CF_DIB` with real headers, 32 bit.
+fn probe_4k_picture() -> desktop::clipboard::Content {
+    use desktop::clipboard::{Content, ImageFormat};
+    let (w, h) = (3840u32, 2160u32);
+    let raster = (w * h * 4) as usize;
+    let header = |size: u32| {
+        let mut b = Vec::with_capacity(size as usize + raster);
+        b.extend_from_slice(&size.to_le_bytes());
+        b.extend_from_slice(&w.to_le_bytes());
+        b.extend_from_slice(&h.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&32u16.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+        b.extend_from_slice(&(raster as u32).to_le_bytes());
+        b.resize(size as usize, 0);
+        b.extend((0..raster).map(|i| (i % 251) as u8));
+        b
+    };
+    Content::Image(vec![
+        (ImageFormat::Png, vec![0x89; 8_700_000]),
+        (ImageFormat::DibV5, header(124)),
+        (ImageFormat::Dib, header(40)),
+    ])
 }
 
 /// `lumen-host clip-probe --agent-system` (as SYSTEM, like the service's

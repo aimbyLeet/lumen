@@ -29,6 +29,9 @@ pub struct ClipSync {
     latest: Option<Content>,
     /// The mark we put, until something else is copied here.
     pending: Option<u32>,
+    /// What came while the board's `clip-agent` was gone: written onto the
+    /// next board ([`ClipSync::replace_board`]).
+    unwritten: Option<Content>,
 }
 
 /// Tells equal contents apart inside this process only (`DefaultHasher`,
@@ -55,7 +58,24 @@ impl ClipSync {
             last_remote: false,
             latest: None,
             pending: None,
+            unwritten: None,
         }
+    }
+
+    /// The board's `clip-agent` is gone: [`replace_board`](Self::replace_board)
+    /// with a new one.
+    pub fn board_gone(&self) -> bool {
+        self.board.as_ref().is_some_and(Clipboard::is_gone)
+    }
+
+    /// A new board in place of one whose `clip-agent` is gone; what came
+    /// meanwhile goes onto it. What passed either way is still known (not
+    /// sent back, not twice).
+    pub fn replace_board(&mut self, board: Clipboard) {
+        if let Some(c) = self.unwritten.take() {
+            board.set_later(c);
+        }
+        self.board = Some(board);
     }
 
     /// Takes in what was copied here meanwhile (the newest wins).
@@ -94,7 +114,15 @@ impl ClipSync {
             Content::Pending(s) => Some(s),
             _ => None,
         };
+        self.unwritten = None;
         if let Some(b) = &self.board {
+            if b.is_gone() {
+                eprintln!(
+                    "clipboard: the clip-agent is gone: it goes on the clipboard once it is back"
+                );
+                self.unwritten = Some(c);
+                return;
+            }
             match how {
                 Write::Now => {
                     if !b.set(c) {
@@ -239,6 +267,45 @@ mod tests {
         s.apply_remote(text("x"), Write::Now);
         // The second one returned early: the local text is still waiting.
         assert_eq!(s.take_local(), Some(text("local")));
+    }
+
+    /// A board over pipes with no agent behind them: `gone` as given; what is
+    /// asked of it comes out of the receiver.
+    fn fake_board(gone: bool) -> (Clipboard, std::sync::mpsc::Receiver<super::super::Ask>) {
+        let (_changes_tx, changes) = std::sync::mpsc::channel();
+        let (asks, asks_rx) = std::sync::mpsc::channel();
+        let board = Clipboard {
+            changes,
+            asks,
+            window: 0,
+            thread: None,
+            gone: Some(std::sync::Arc::new(gone.into())),
+        };
+        (board, asks_rx)
+    }
+
+    #[test]
+    fn what_comes_while_the_agent_is_gone_goes_onto_the_next_board() {
+        let (dead, dead_asks) = fake_board(true);
+        let mut s = ClipSync::new(Some(dead));
+        assert!(s.board_gone());
+        s.apply_remote(text("first"), Write::Now);
+        s.apply_remote(text("second"), Write::Now);
+        assert!(
+            dead_asks.try_recv().is_err(),
+            "nothing asked of a gone agent"
+        );
+        let (alive, asks) = fake_board(false);
+        s.replace_board(alive);
+        assert!(!s.board_gone());
+        let Ok(super::super::Ask::Set(c, _)) = asks.try_recv() else {
+            panic!("the newest text written");
+        };
+        assert_eq!(c, text("second"));
+        assert!(asks.try_recv().is_err(), "only the newest");
+        // Not sent back when the new agent reports it.
+        s.latest = Some(text("second"));
+        assert_eq!(s.take_local(), None);
     }
 
     #[test]
