@@ -12,5 +12,3 @@ host-input.log
 /notes/
 # the maintainer's personal rules for Claude (not published)
 CLAUDE.local.md
-# local instructions for the Codex agent (not published)
-/.codex/

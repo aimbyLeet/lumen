@@ -6,7 +6,7 @@
 //! fewer parity shards the block would have been the first `data + parity'`
 //! of what was sent. Through WG over the owner's Wi-Fi (losses single, the
 //! pacing keeping queues short) 5 % lost the same frames as 15 % in 6 of 7
-//! runs, 2 % lost more (CLAUDE.md, «Подводные камни»).
+//! runs, 2 % lost more (docs/pitfalls.md).
 //!
 //! - A frame is lost that a higher level would have saved → the top at once,
 //!   not at the next second (a lost frame is a freeze until the recovery

@@ -81,7 +81,7 @@ Stages 1–3 are described above in their original form (relay on a VPS); the re
 
 **State:** stages 1–6 are done; stage 7 is cancelled (the frame rate and bitrate are chosen by the client's user).
 Beyond the plan: audio, clipboard, files and pictures through the clipboard, multiple monitors and virtual monitors
-(Lumen VDD), host without monitors, auto-update, new UIs for all applications, overlays behind an API. Current state — `CLAUDE.md`.
+(Lumen VDD), host without monitors, auto-update, new UIs for all applications, overlays behind an API.
 
 ## Crates and applications
 

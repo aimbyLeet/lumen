@@ -1,7 +1,7 @@
 # Owner's decisions — full text
 
-Fixed product decisions: **do not change without the owner's explicit consent**. A short summary is in `CLAUDE.md`;
-here is the full text with all caveats. A new owner's decision goes here (and as one line into the `CLAUDE.md` summary),
+Fixed product decisions: **do not change without the owner's explicit consent**. A short summary is in `AGENTS.md`;
+here is the full text with all caveats. A new owner's decision goes here (and as one line into the `AGENTS.md` summary),
 with its date. UI strings are quoted in their English form.
 
 - **Concept** (decided 2026-11-08): open source remote access to work machines for small studios

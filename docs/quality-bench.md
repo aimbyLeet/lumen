@@ -2,7 +2,7 @@
 
 Answers "what does the capture → 4:2:0 → NVENC pipeline do to the picture, and what does it cost in bitrate and
 latency". Use it when changing color math, shaders or encoder settings (`crates/color` is the source of truth; see
-the code rules in `CLAUDE.md`). Needs FFmpeg in PATH for decoding.
+the code rules in `AGENTS.md`). Needs FFmpeg in PATH for decoding.
 
 ## Running it
 

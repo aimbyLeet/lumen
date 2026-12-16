@@ -1,6 +1,6 @@
 # Commands: build, checks, server, scripts
 
-The most frequent ones are also in `CLAUDE.md`, "Commands". All paths are relative to the repository root.
+The most frequent ones are also in `AGENTS.md`, "Commands". All paths are relative to the repository root.
 
 ```powershell
 cargo build --release

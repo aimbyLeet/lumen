@@ -20,7 +20,7 @@ UI is React in `web/`; the core returns state and codes, the words live in the U
 
 | Path | What |
 |---|---|
-| `CLAUDE.md` | rules, summary of decisions, current state — read first |
+| `AGENTS.md` | instructions for AI agents: rules, summary of decisions — read first (`CLAUDE.md` imports it) |
 | `README.md`, `LICENSE-MIT` | project readme; license (MIT) |
 | `docs/` | architecture, decisions, pitfalls, commands, this map |
 | `crates/` | libraries (below) |
@@ -156,7 +156,7 @@ Contract with the core — `src/contract/*.example.ts`: written by the core test
 | cursor | `apps/client/src/render/network/pointer.rs`, `apps/host/src/cursor.rs`; `docs/pitfalls.md` (cursor) |
 | UIs, overlays, API | `web/*`, `apps/client/src/ui_api.rs`; `docs/decisions.md` (UIs, overlays) |
 | update | `crates/protocol/src/update.rs`, `crates/signal/src/update.rs`, `apps/host/src/update.rs`, `apps/client-app/src/update.rs`, `apps/server/src/update.rs`; `docs/decisions.md` (auto-update) |
-| release | `deploy/*`; `docs/commands.md`, `CLAUDE.md` (commands) |
+| release | `deploy/*`; `docs/commands.md`, `AGENTS.md` (commands) |
 | languages (English, Russian) | `web/client/src/i18n.ts`, `units.ts`, `LangToggle` in `ui.tsx`, `crates/desktop/src/lang.rs`, `deploy/installer/lumen.iss` (`[CustomMessages]`), `deploy/server/site/index.html`; `docs/decisions.md` |
 
 ## Documents (`docs/`)

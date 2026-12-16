@@ -2,7 +2,7 @@
 
 Each item is a trap found in practice, with its cause and workaround.
 Before changing a subsystem, find its item (search by word: `NVDEC`, `clipboard`, `cursor`, `pacing`, `Happ`, `SYSTEM` …);
-a topic index is in `CLAUDE.md`. A new trap goes here, briefly: symptom, cause, what to do.
+the most dangerous ones are in `AGENTS.md`. A new trap goes here, briefly: symptom, cause, what to do.
 
 - Desktop Duplication (`DuplicateOutput1`) requires per-monitor DPI awareness — call `capture::init_process()`
   first thing.

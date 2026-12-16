@@ -8,7 +8,7 @@
 //! FEC cannot repair: a freeze until the recovery frame). Through WG over the
 //! owner's Wi-Fi, 150 Mbit/s with 8 KiB bursts halved the freezes against the
 //! host's 64 KiB bursts at LAN speed, for +3 ms p50 latency; 120 Mbit/s froze
-//! no less but cost +7 ms (docs: CLAUDE.md, «Подводные камни»).
+//! no less but cost +7 ms (docs/pitfalls.md).
 //!
 //! Every second, from the frames of at least [`MIN_PACKETS`] datagrams:
 //! - frames arrive clearly slower than the pacing → pace at 0.9 × that speed;
