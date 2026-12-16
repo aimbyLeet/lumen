@@ -12,7 +12,7 @@ use std::sync::Mutex;
 /// Files kept at most, the current one included. By count alone (10 before),
 /// a series of short reconnections pushed the day's long sessions out of a
 /// user's host log (2026-12-15): it is the bytes that are bounded.
-const KEEP: usize = 200;
+const KEEP: usize = 50;
 /// The files kept, in bytes: the old ones and a full current one.
 const KEEP_BYTES: u64 = 100 << 20;
 const MAX_BYTES: u64 = 10 << 20;
