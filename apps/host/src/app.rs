@@ -352,6 +352,10 @@ pub(crate) struct Args {
     /// Write the encoded stream (Annex B) here, for offline checks.
     #[arg(long)]
     pub(crate) dump_stream: Option<PathBuf>,
+    /// Checks: `<after_ms>,<ms>` — once per process, monitor 1's stream hangs
+    /// in its encode for <ms>, <after_ms> into a session (a GPU busy elsewhere).
+    #[arg(long, value_parser = parse_hang)]
+    pub(crate) sim_stream_hang: Option<(std::time::Duration, std::time::Duration)>,
     /// Write every applied input event here (compare with lumen-client --input-script-log).
     #[arg(long)]
     pub(crate) input_log: Option<PathBuf>,
@@ -615,6 +619,18 @@ fn registration(action: RegistrationAction) -> Result<()> {
         println!("  {line}");
     }
     Ok(())
+}
+
+/// `--sim-stream-hang 8000,14000`.
+fn parse_hang(s: &str) -> Result<(std::time::Duration, std::time::Duration), String> {
+    let (a, b) = s.split_once(',').ok_or("expected <after_ms>,<ms>")?;
+    let ms = |v: &str| {
+        v.trim()
+            .parse::<u64>()
+            .map(std::time::Duration::from_millis)
+            .map_err(|e| e.to_string())
+    };
+    Ok((ms(a)?, ms(b)?))
 }
 
 #[cfg(test)]

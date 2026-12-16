@@ -15,7 +15,7 @@ use protocol::{Flags, PacketKind};
 use transport::{FecConfig, Packetizer, wall_clock_us};
 
 use super::cursor::send_cursor;
-use super::{Cmd, Screen, Setup, Shared, Window};
+use super::{Cmd, Progress, Screen, Setup, Shared, Stage, Window};
 use crate::source::Source;
 
 /// Encoder reference buffer: how far back a recovery can reach (266 ms at 60 fps).
@@ -49,7 +49,13 @@ pub(super) struct Worker {
     refresh: Refresh,
     au: Vec<u8>,
     dump: Option<BufWriter<File>>,
+    progress: Arc<Progress>,
+    /// Checks: when to hang in the encode, and how long (`--sim-stream-hang`).
+    hang: Option<(Instant, Duration)>,
 }
+
+/// `--sim-stream-hang` hangs once per process: the session after it streams.
+static HUNG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The encoder, its registered input, the static QP map and the rate it is set to.
 pub(super) struct Encode {
@@ -94,6 +100,7 @@ impl Worker {
         shared: Shared,
         cmds: Receiver<Cmd>,
         win: Arc<Mutex<Window>>,
+        progress: Arc<Progress>,
     ) -> Result<Self> {
         let mut encoder = unsafe {
             Encoder::new(
@@ -159,6 +166,8 @@ impl Worker {
             },
             au: Vec::with_capacity(4 << 20),
             dump: setup.dump,
+            progress,
+            hang: setup.hang.map(|(after, len)| (Instant::now() + after, len)),
         })
     }
 
@@ -178,7 +187,16 @@ impl Worker {
     }
 
     fn frames(&mut self, screen: &mut Screen) -> Result<()> {
+        let r = self.each_frame(screen);
+        self.progress.enter(Stage::Done);
+        r
+    }
+
+    fn each_frame(&mut self, screen: &mut Screen) -> Result<()> {
         while !self.shared.stop.load(Ordering::Relaxed) {
+            if !self.clock.shown {
+                self.progress.enter(Stage::Hidden);
+            }
             if self.clock.shown {
                 while let Ok(cmd) = self.cmds.try_recv() {
                     self.on_cmd(cmd);
@@ -280,8 +298,10 @@ impl Worker {
     /// Waits for the next frame's slot, then captures, encodes and sends it
     /// (unless the pacer's queue is too long: `MAX_QUEUE_DELAY`).
     fn frame(&mut self, screen: &mut Screen) -> Result<()> {
+        self.progress.enter(Stage::Capture);
         let captured = self.capture(screen)?;
         let capture_us = wall_clock_us();
+        self.progress.enter(Stage::Pointer);
         self.send_pointer(screen)?;
         if self.shared.out.queue_delay() > MAX_QUEUE_DELAY {
             // The image and its changes (the QP map's) wait for the next slot;
@@ -295,6 +315,7 @@ impl Worker {
             return Ok(());
         }
 
+        self.progress.enter(Stage::Convert);
         // The map for this frame, from what changed since the last one.
         let mut map = None;
         if let (Some(m), Some(out)) = (
@@ -308,6 +329,18 @@ impl Worker {
         let gpu = screen.source.gpu();
         screen.converter.convert(&gpu.context, &screen.src_srv);
         self.au.clear();
+        self.progress.enter(Stage::Encode);
+        if let Some((at, len)) = self.hang
+            && Instant::now() >= at
+        {
+            self.hang = None;
+            if !HUNG.swap(true, Ordering::Relaxed) {
+                self.say(format_args!(
+                    "hangs {len:?} in its encode (--sim-stream-hang)"
+                ));
+                std::thread::sleep(len);
+            }
+        }
         let enc = self.encode.encoder.encode(
             self.encode.input,
             u64::from(self.frame),
@@ -320,6 +353,7 @@ impl Worker {
             d.write_all(&self.au)?;
         }
         let recovery = std::mem::take(&mut self.refresh.recover_next) && !enc.is_keyframe;
+        self.progress.enter(Stage::Send);
         self.send_frame(enc.is_keyframe, recovery, capture_us)?;
         {
             let mut w = self.win.lock().unwrap();

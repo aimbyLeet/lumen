@@ -106,6 +106,7 @@ impl Session<'_> {
                 } else {
                     i as u8
                 },
+                hang: self.st.args.sim_stream_hang.filter(|_| i == 0),
             };
             match Stream::start(i as u8, screen, setup, self.shared.clone()) {
                 Ok(s) => self.streams.push(s),
@@ -126,7 +127,18 @@ impl Session<'_> {
         let started = self.streams.len();
         let mut screens = Vec::new();
         for (i, mut s) in self.streams.drain(..).enumerate() {
-            if let Some((screen, r, next)) = s.join() {
+            let (stage, held) = s.progress.now();
+            let t = std::time::Instant::now();
+            let joined = s.join();
+            if t.elapsed() > std::time::Duration::from_secs(1) {
+                println!(
+                    "monitor {}: its stream took {:.1} s to stop (it had been in {stage:?} for {:.1} s)",
+                    i + 1,
+                    t.elapsed().as_secs_f64(),
+                    held.as_secs_f64()
+                );
+            }
+            if let Some((screen, r, next)) = joined {
                 if let Err(e) = r {
                     println!("stream: {e:#}");
                 }

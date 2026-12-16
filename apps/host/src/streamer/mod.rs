@@ -11,15 +11,16 @@ mod worker;
 
 use std::fs::File;
 use std::io::BufWriter;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use anyhow::{Result, bail};
 use capture::qpmap::QpMapParams;
 use nvenc::RateControl;
-use transport::{PacedHandle, SeqCounter};
+use transport::{PacedHandle, SeqCounter, wall_clock_us};
 
 pub(crate) use self::cursor::{renumber, send_cursor_shape};
 pub(crate) use self::layout::{Spot, desktop_layout};
@@ -109,7 +110,76 @@ pub(crate) struct Setup {
     /// The pacer lane of its datagrams: its stream number, or 0 for all
     /// (`--no-interleave`).
     pub(crate) lane: u8,
+    /// Checks (`--sim-stream-hang`): hang in the encode once, this long after the start.
+    pub(crate) hang: Option<(Duration, Duration)>,
 }
+
+/// Where a stream's thread is in its frame. A user's host stopped giving
+/// frames for 16 s (its GPU busy, 2026-12-15) and its session took as long to
+/// end; the log did not say where the thread waited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stage {
+    Starting,
+    /// Waiting for the frame's slot and the capture's image.
+    Capture,
+    Pointer,
+    /// BGRA → P010 and the QP map.
+    Convert,
+    Encode,
+    Send,
+    /// The client does not show this monitor: waiting for commands.
+    Hidden,
+    Done,
+}
+
+impl Stage {
+    const ALL: [Stage; 8] = [
+        Stage::Starting,
+        Stage::Capture,
+        Stage::Pointer,
+        Stage::Convert,
+        Stage::Encode,
+        Stage::Send,
+        Stage::Hidden,
+        Stage::Done,
+    ];
+
+    /// Waiting here for long is the stream's way (nothing to tell).
+    fn idles(self) -> bool {
+        matches!(self, Stage::Hidden | Stage::Done)
+    }
+}
+
+/// A stream's [`Stage`] and since when (wall clock, µs): written by its
+/// thread, read by the session's without a lock (a hung thread holds none).
+#[derive(Default)]
+pub(crate) struct Progress {
+    stage: AtomicU8,
+    since_us: AtomicU64,
+}
+
+impl Progress {
+    pub(crate) fn enter(&self, stage: Stage) {
+        self.since_us.store(wall_clock_us(), Ordering::Relaxed);
+        self.stage.store(stage as u8, Ordering::Relaxed);
+    }
+
+    /// The stage and how long it has lasted.
+    pub(crate) fn now(&self) -> (Stage, Duration) {
+        let stage = Stage::ALL
+            .get(usize::from(self.stage.load(Ordering::Relaxed)))
+            .copied()
+            .unwrap_or(Stage::Starting);
+        let since = self.since_us.load(Ordering::Relaxed);
+        (
+            stage,
+            Duration::from_micros(wall_clock_us().saturating_sub(since)),
+        )
+    }
+}
+
+/// A stage this long is a hung stream: the session says so in its log.
+pub(crate) const STUCK: Duration = Duration::from_secs(2);
 
 /// What a stream's thread gives back: its screen, how it ended, the number
 /// its next frame would have had.
@@ -119,6 +189,9 @@ pub(crate) type Ended = (Screen, Result<()>, u32);
 pub(crate) struct Stream {
     pub(crate) cmds: Sender<Cmd>,
     pub(crate) win: Arc<Mutex<Window>>,
+    pub(crate) progress: Arc<Progress>,
+    /// The hang now going on was told (once each).
+    stuck_told: bool,
     thread: Option<JoinHandle<Ended>>,
 }
 
@@ -129,11 +202,14 @@ impl Stream {
         let win = Arc::new(Mutex::new(Window::default()));
         let (ready_tx, ready) = mpsc::channel();
         let w = win.clone();
+        let progress = Arc::new(Progress::default());
+        progress.enter(Stage::Starting);
+        let p = progress.clone();
         let thread = thread::Builder::new()
             .name(format!("stream-{stream}"))
             .spawn(move || {
                 let mut screen = screen;
-                let worker = match Worker::new(stream, &mut screen, setup, shared, rx, w) {
+                let worker = match Worker::new(stream, &mut screen, setup, shared, rx, w, p) {
                     Ok(worker) => {
                         let _ = ready_tx.send(Ok(()));
                         worker
@@ -149,6 +225,8 @@ impl Stream {
         let mut s = Stream {
             cmds,
             win,
+            progress,
+            stuck_told: false,
             thread: Some(thread),
         };
         match ready.recv() {
@@ -180,6 +258,23 @@ impl Stream {
             t.join()
                 .unwrap_or_else(|_| panic!("stream thread panicked")),
         )
+    }
+
+    /// A line for the log when the stream has hung in a stage for [`STUCK`]
+    /// (once per hang): `monitor` is its number for people.
+    pub(crate) fn stuck_note(&mut self, monitor: usize) -> Option<String> {
+        let (stage, held) = self.progress.now();
+        if held < STUCK || stage.idles() {
+            self.stuck_told = false;
+            return None;
+        }
+        if std::mem::replace(&mut self.stuck_told, true) {
+            return None;
+        }
+        Some(format!(
+            "monitor {monitor}: its stream has been in {stage:?} for {:.1} s",
+            held.as_secs_f64()
+        ))
     }
 
     /// The last second's numbers, the window started anew.

@@ -41,6 +41,8 @@ const EVENT_WAIT: Duration = Duration::from_millis(5);
 /// A session stops when the client sends nothing for this long (it sends
 /// stats every second; silence means it crashed or lost its network).
 const CLIENT_SILENCE: Duration = Duration::from_secs(10);
+/// A session that takes longer to end says what it waited for.
+const SLOW_END: Duration = Duration::from_secs(1);
 
 /// One session with an admitted client over `link` (connected to it), until it ends.
 pub fn run(
@@ -106,7 +108,9 @@ impl Session<'_> {
     /// ends the stream (the client then stops): when the server ended it, or
     /// it failed, the client hears from the server and may reconnect.
     fn finish(&mut self, end: &Result<End>) {
+        let t0 = Instant::now();
         self.stop_streams();
+        let streams = t0.elapsed();
         if matches!(end, Ok(e) if *e != End::Server) {
             self.send_control(&ControlMessage::Bye);
         }
@@ -125,14 +129,32 @@ impl Session<'_> {
             .commands()
             .send(desktop::files::Cmd::Detach(self.id));
         thread::sleep(Duration::from_millis(50));
+        let t1 = Instant::now();
         if let Some(a) = self.audio.take().and_then(AudioThread::stop) {
             report_audio(&a);
         }
+        let audio = t1.elapsed();
         self.stop.store(true, Ordering::Relaxed);
-        let Some(control) = self.control.take() else {
+        let t2 = Instant::now();
+        let control = self
+            .control
+            .take()
+            .map(|c| c.join().expect("control thread"));
+        let took = t0.elapsed();
+        // Slow to end: a new session waits for it (15 s once, its client
+        // took the host for unreachable, 2026-12-15).
+        if took > SLOW_END {
+            println!(
+                "session end took {:.1} s: streams {:.1} s, sound {:.1} s, control {:.1} s",
+                took.as_secs_f64(),
+                streams.as_secs_f64(),
+                audio.as_secs_f64(),
+                t2.elapsed().as_secs_f64()
+            );
+        }
+        let Some((input, rejected)) = control else {
             return;
         };
-        let (input, rejected) = control.join().expect("control thread");
         println!(
             "input: {} events applied, {} duplicates dropped, {} injection errors; {} datagrams failed decryption",
             input.applied,
@@ -245,6 +267,11 @@ impl Session<'_> {
     fn report_each_second(&mut self) {
         if self.win_start.elapsed() >= Duration::from_secs(1) {
             self.report();
+            for (i, s) in self.streams.iter_mut().enumerate() {
+                if let Some(note) = s.stuck_note(i + 1) {
+                    println!("{note}");
+                }
+            }
         }
     }
 
