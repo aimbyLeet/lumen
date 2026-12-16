@@ -69,9 +69,6 @@ foreach ($app in 'host-app', 'client-app') {
     $d = "$root\apps\$app\icons"
     Copy-Item "$root\icons\lumen.ico" "$d\icon.ico" -Force
     Save-Png 512 "$d\icon.png"
-    Save-Png 128 "$d\128x128.png"
-    Save-Png 32 "$d\32x32.png"
-    $master.Save("$d\source.png", [System.Drawing.Imaging.ImageFormat]::Png)
 }
 Copy-Item "$root\icons\lumen.ico" "$root\apps\client\lumen.ico" -Force
 New-Item -ItemType Directory -Force "$root\web\admin\public" | Out-Null
