@@ -22,7 +22,7 @@ sharp text, low latency, a picture that does not fall apart on a bad network.
   (Auto or 10…100 Mbit/s); recovery from packet loss without full keyframes (reference frame invalidation) and FEC.
 - **Input and sound:** keyboard and mouse (system shortcuts go to the remote machine while the video window is in
   front; `Ctrl+Alt+Shift+Del` sends Ctrl+Alt+Del), sound from the remote machine.
-- **Clipboard:** text both ways; pictures and files by Ctrl+C → Ctrl+V; big files go to `Downloads\Lumen`.
+- **Clipboard:** text both ways; pictures and files by Ctrl+C → Ctrl+V; big files go to `Downloads\Lumen`, then onto the clipboard.
 - **Monitors:** up to three monitors of the work machine, real or virtual; machines without a monitor get virtual
   ones through the [Lumen VDD](https://github.com/aimbyLeet/lumen-vdd) driver (included in the installer).
 - **Login screen:** the host runs as a Windows service, so the machine is reachable on the sign-in and lock screens;
@@ -122,7 +122,7 @@ Open source удалённый доступ к рабочим машинам д�
   кадров) и FEC.
 - **Ввод и звук:** клавиатура и мышь (пока окно видео впереди, системные сочетания уходят на удалённую машину;
   `Ctrl+Alt+Shift+Del` отправляет Ctrl+Alt+Del), звук удалённой машины.
-- **Буфер обмена:** текст в обе стороны; картинки и файлы — Ctrl+C → Ctrl+V; большие файлы — в `Downloads\Lumen`.
+- **Буфер обмена:** текст в обе стороны; картинки и файлы — Ctrl+C → Ctrl+V; большие файлы — в `Downloads\Lumen`, а оттуда в буфер обмена.
 - **Мониторы:** до трёх мониторов рабочей машины, настоящих и виртуальных; машине без монитора виртуальные даёт
   драйвер [Lumen VDD](https://github.com/aimbyLeet/lumen-vdd) (входит в установщик).
 - **Экран входа:** хост работает как служба Windows, поэтому машина доступна на экране входа и блокировки;

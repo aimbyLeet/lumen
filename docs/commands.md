@@ -42,6 +42,14 @@ tools\local-session.ps1 -HostArgs "--source synthetic --input-log host-input.log
 fc /b client-input.log host-input.log
 # Clipboard both ways (5 % loss): client S lines = host R lines and vice versa (absolute log paths)
 tools\local-session.ps1 -HostArgs "--source synthetic --clipboard-script 120 --clipboard-log $PWD\bench-out\clip\host.log" -ClientArgs "--borderless --frames 900 --sim-loss 5 --clipboard dry-run --clipboard-script 120 --clipboard-log $PWD\bench-out\clip\client.log"
+# Files and pictures (real clipboard and Downloads\Lumen of this machine): a set over 32 MB copied on the host, pasted on
+# the client 7 s in — saved, then on the client's clipboard (log: "is in the downloads … onto the clipboard"); hashes by hand
+tools\local-session.ps1 -HostArgs "--source synthetic --clip-copy <folder> --clip-copy <file>" -ClientArgs "--borderless --frames 900 --test-paste 7"
+tools\local-session.ps1 -HostArgs "--source synthetic --clip-copy-image <big.png>" -ClientArgs "--borderless --frames 900 --test-paste 7"   # PNG over 32 MB → a file
+target\release\lumen-host clip-probe --agent   # the clip-agent helper: a 4K picture through its pipe, one change, helper alive
+# A stalled stream: no reconnection, the picture comes back (host: after ms, for ms; client: the window shows nothing)
+tools\local-session.ps1 -HostArgs "--source synthetic --sim-stream-hang 6000,19000" -ClientArgs "--borderless --frames 1800"
+tools\local-session.ps1 -HostArgs "--source synthetic" -ClientArgs "--borderless --frames 1800 --sim-no-present 8000,20000"
 
 # Server (local): development certificate, accounts, start
 target\release\lumen-server --db bench-out\srv\lumen.db dev-cert --out bench-out\srv
