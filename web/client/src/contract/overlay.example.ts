@@ -8,6 +8,9 @@ export const examples = [
       "limit_ms": 15000,
       "since_ms": 4200
     },
+    "no_picture": {
+      "since_ms": 3100
+    },
     "notice": {
       "code": "two_windows_on_one_monitor",
       "serial": 1
@@ -116,6 +119,7 @@ export const examples = [
   },
   {
     "link_lost": null,
+    "no_picture": null,
     "notice": null,
     "picture_scale": 1.0,
     "stats": null,

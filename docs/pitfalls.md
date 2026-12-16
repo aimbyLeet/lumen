@@ -115,6 +115,11 @@ the most dangerous ones are in `AGENTS.md`. A new trap goes here, briefly: sympt
   What the pace "allowed" is capped by what waited in the queue: before 0.9.3 a 1 KiB frame to an empty queue owed the
   whole bucket (12.7 KB at 150 Mbit/s), a still desktop read as 13 % — the host logged `pacer behind` every second and
   the client never lowered the pace on loss (a user's logs, 2026-12-15; `sender::tests::small_frames_…`).
+- **"No picture" is not "no link"** (0.9.3): a host whose GPU was busy stopped giving frames for 16 s; the client
+  reconnected after 3 s, the old session could not end while its stream hung in the encode (12–15 s), and the new
+  handshake went unanswered — with the 15 s limit the window closed with "no connection". Now the client waits while
+  the host's `HostStats` keep coming with < 1 fps (`link::host_gives_no_picture`); check: `lumen-host
+  --sim-stream-hang 6000,19000` — no reconnection, the picture back after 19 s.
   The actual burst is no smaller than what the pace accumulates per sleep tick (see `thread::sleep` above): at 150 Mbit/s ≈ 14 KB.
   Through WG (one minute each, interleaved): 150 (bursts 13–15 KB) — 4 runs, 2.3 loss bursts/min, 7 frames
   lost; 100 (7–9 KB) — 4 runs, 2.0/min, 11 frames; 120 — 2 runs, 2.6/min, 3 frames: the difference is within the link noise

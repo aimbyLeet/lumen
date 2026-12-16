@@ -707,6 +707,9 @@ header states it in words (green — “All good”, yellow — worth a look, re
       no connection to the remote machine (the server is reachable: check WireGuard / Tailscale on both computers),
       no connection to the server (check this computer's internet), or the remote machine is offline. A short
       drop of up to 15 seconds is not noticed: the session goes on by itself.</td></tr>
+  <tr><td>“No picture from the host” over the video</td><td>The remote machine is connected but sends no picture
+      (its graphics card is busy with something heavy, say). Nothing closes: the picture comes back by itself. In the
+      host's log: <code>its stream has been in Encode for … s</code>.</td></tr>
   <tr><td>Choosing a monitor / No monitors</td><td>A machine without a monitor (<a href="#headless">8.5</a>).</td></tr>
   <tr><td>Video error</td><td>The video window closed with an error: the reason is in the log. The status stays until the next connection.</td></tr>
 </table>

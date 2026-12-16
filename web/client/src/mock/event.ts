@@ -62,6 +62,7 @@ const base: OverlayState = {
   transfers_key: 0,
   notice: null,
   link_lost: null,
+  no_picture: null,
 };
 
 export const OVERLAY_SCENES: Record<string, { title: string; make: () => Partial<OverlayState> }> = {
@@ -137,6 +138,8 @@ export const OVERLAY_SCENES: Record<string, { title: string; make: () => Partial
   notice: { title: "Сообщение (4 с, держится при обновлении страницы)", make: () => ({ stats_shown: true, stats: stats(), notice: { code: "two_windows_on_one_monitor", serial: 1 } }) },
   linkLost: { title: "Связь потеряна, переподключение (идёт время)", make: () => ({ link_lost: { since_ms: 3000, limit_ms: 15000 } }) },
   linkLostStats: { title: "Связь потеряна, открыта статистика", make: () => ({ link_lost: { since_ms: 9000, limit_ms: 15000 }, stats_shown: true, stats: stats({ frames_recent: 0, shown_fps: 0, video_mbps: 0, columns: Array(200).fill(null) }) }) },
+  noPicture: { title: "Хост на связи, но не присылает картинку", make: () => ({ no_picture: { since_ms: 4000 } }) },
+  noPictureStats: { title: "Нет картинки, хост на связи; открыта статистика", make: () => ({ no_picture: { since_ms: 12000 }, stats_shown: true, stats: stats({ frames_recent: 0, shown_fps: 0, video_mbps: 0, columns: Array(200).fill(null) }) }) },
   empty: { title: "Ничего не показано", make: () => ({}) },
 };
 
@@ -167,6 +170,8 @@ setInterval(() => {
   // The reconnection counts up and starts over, as if it never came back.
   const l = overlayMock.state.link_lost;
   if (l) l.since_ms = l.since_ms + 200 >= l.limit_ms ? 3000 : l.since_ms + 200;
+  const np = overlayMock.state.no_picture;
+  if (np) np.since_ms += 200;
   for (const t of overlayMock.state.transfers) {
     t.started_ago_ms += 200;
     if (t.ended_ago_ms !== null) t.ended_ago_ms += 200;

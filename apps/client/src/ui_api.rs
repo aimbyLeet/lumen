@@ -140,6 +140,12 @@ pub struct LinkLost {
     pub limit_ms: u64,
 }
 
+/// The host answers but sends no picture (its GPU busy, say): the picture is old.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NoPicture {
+    pub since_ms: u64,
+}
+
 /// What the page gets (web/client/src/overlay/api.ts has the same).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OverlayState {
@@ -155,6 +161,7 @@ pub struct OverlayState {
     pub transfers_key: u32,
     pub notice: Option<Notice>,
     pub link_lost: Option<LinkLost>,
+    pub no_picture: Option<NoPicture>,
 }
 
 /// What the page or the hub asks for.
@@ -322,19 +329,21 @@ fn send_state(owner: isize, feed: &Feed, transfers: &Mutex<Vec<Transfer>>) {
         let view = feed.view_info();
         let notice = feed.notice();
         let link_lost = feed.link_lost(now);
+        let no_picture = feed.no_picture(now);
         let picture_scale = picture_on_screen(owner).map_or(1.0, |(_, s)| s);
         let key = TRANSFERS_KEY.load(Ordering::Relaxed);
         // What must show at once, whatever the pace.
         let sign = format!(
-            "{stats_shown} {key} {notice:?} {view:?} {picture_scale} {} {}",
+            "{stats_shown} {key} {notice:?} {view:?} {picture_scale} {} {} {}",
             list.len(),
-            link_lost.is_some()
+            link_lost.is_some(),
+            no_picture.is_some()
         );
         let going = list
             .iter()
             .any(|t| matches!(t.stage, "waiting" | "running" | "checking"));
         // The reconnection's count goes on.
-        let pace = if stats_shown || going || link_lost.is_some() {
+        let pace = if stats_shown || going || link_lost.is_some() || no_picture.is_some() {
             BUSY
         } else {
             IDLE
@@ -354,6 +363,7 @@ fn send_state(owner: isize, feed: &Feed, transfers: &Mutex<Vec<Transfer>>) {
             transfers_key: key,
             notice,
             link_lost,
+            no_picture,
         };
         let Ok(json) = serde_json::to_string(&state) else {
             continue;

@@ -12,6 +12,19 @@ use std::time::{Duration, Instant};
 /// How long attempts go on before the window gives up.
 pub const LINK_WAIT: Duration = Duration::from_secs(15);
 
+/// The host's last `HostStats` (it sends one a second) at most this old: it is there.
+const HOST_HEARD: Duration = Duration::from_millis(2500);
+
+/// No picture for a while, and the host still says each second what it does
+/// — encoding (almost) nothing: the link is there, the picture is not (a
+/// host whose GPU was busy elsewhere, 2026-12-14/15). A new session would not
+/// help: its old one cannot end while its stream hangs, and the client took
+/// the host for unreachable. The window waits and says so instead. Frames the
+/// host encodes that do not come: the path or this side — a reconnection.
+pub fn host_gives_no_picture(host: Option<(protocol::HostStats, Instant)>, now: Instant) -> bool {
+    host.is_some_and(|(h, at)| now.saturating_duration_since(at) < HOST_HEARD && h.fps_x10 < 10)
+}
+
 /// Why the link is gone, as far as the attempts tell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Loss {
@@ -142,6 +155,26 @@ mod tests {
 
     fn io() -> anyhow::Error {
         ConnectError::Io(std::io::Error::from(std::io::ErrorKind::TimedOut)).into()
+    }
+
+    #[test]
+    fn a_host_that_answers_and_encodes_nothing_gives_no_picture() {
+        let t0 = Instant::now();
+        let stats = |fps_x10| protocol::HostStats {
+            fps_x10,
+            ..Default::default()
+        };
+        let now = t0 + Duration::from_secs(1);
+        assert!(host_gives_no_picture(Some((stats(0), t0)), now));
+        assert!(host_gives_no_picture(Some((stats(5), t0)), now));
+        // It encodes: its frames do not come — the path or this side.
+        assert!(!host_gives_no_picture(Some((stats(600), t0)), now));
+        // Not heard from lately, or never.
+        assert!(!host_gives_no_picture(
+            Some((stats(0), t0)),
+            t0 + Duration::from_secs(3)
+        ));
+        assert!(!host_gives_no_picture(None, now));
     }
 
     #[test]

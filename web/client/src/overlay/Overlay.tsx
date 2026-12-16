@@ -26,6 +26,9 @@ const W = words(
     linkLost: "Connection lost",
     linkTrying: (s: number) => `Reconnecting… ${s} s`,
     linkGivesUp: (s: number) => `If the connection is not back in ${s} seconds, the session closes`,
+    noPicture: "No picture from the host",
+    noPictureFor: (s: number) => `Waiting for the picture… ${s} s`,
+    noPictureWhy: "The remote machine is connected — its graphics card may be busy. The picture comes back by itself",
   },
   {
     stats: "Статистика",
@@ -47,6 +50,9 @@ const W = words(
     linkLost: "Связь потеряна",
     linkTrying: (s: number) => `Переподключение… ${s} с`,
     linkGivesUp: (s: number) => `Если связь не вернётся за ${s} секунд, сессия закроется`,
+    noPicture: "Хост не присылает изображение",
+    noPictureFor: (s: number) => `Ожидание изображения… ${s} с`,
+    noPictureWhy: "Удалённая машина на связи — возможно, её видеокарта занята. Картинка вернётся сама",
   },
 );
 
@@ -86,7 +92,8 @@ export function Overlay() {
   const switcher = !!s && s.view.mode === "one" && s.view.count > 1;
   const stats = s?.stats_shown ? s.stats : null;
   const lost = s?.link_lost ?? null;
-  const visible = !!stats || rows !== null || noticeShown || switcher || !!lost;
+  const still = lost ? null : (s?.no_picture ?? null);
+  const visible = !!stats || rows !== null || noticeShown || switcher || !!lost || !!still;
 
   // The blocks' scale follows the window's width (overlayZoom): anew at once when the core resizes the window.
   useEffect(() => {
@@ -124,6 +131,7 @@ export function Overlay() {
   return (
     <>
       {lost && <LinkLost since={lost.since_ms} limit={lost.limit_ms} zoom={zoom} />}
+      {still && <NoPicture since={still.since_ms} zoom={zoom} />}
       <div className="stage" style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`, ["--k" as string]: zoom }}>
         {switcher && <Switcher count={s.view.count} active={s.view.active} />}
         {stats && <StatsBlock s={stats} />}
@@ -134,25 +142,38 @@ export function Overlay() {
   );
 }
 
-/** Reconnecting: the picture is old — the whole window dims, a plate says how long the reconnection has gone. */
-function LinkLost({ since, limit, zoom }: { since: number; limit: number; zoom: number }) {
-  const w = W();
-  const left = Math.max(0, limit - since);
+/** Something keeps the picture from coming: the frozen picture dims, one plate says what, for how long, and what
+ * comes next. Reconnecting and no picture from a host that answers look alike; the bar counts down to the window
+ * closing (`share` left), or runs to and fro when nothing will close. */
+function WaitPlate({ title, line, share, note, zoom }: { title: string; line: string; share: number | null; note: string; zoom: number }) {
   return (
     <div className="link-lost-scrim">
       <div className="link-lost" style={{ ["--k" as string]: zoom }}>
         <div className="link-lost-head">
           <span className="link-lost-spinner" />
-          <b>{w.linkLost}</b>
+          <b>{title}</b>
         </div>
-        <div className="link-lost-text">{w.linkTrying(Math.ceil(since / 1000))}</div>
-        <div className="bar">
-          <i className="wait" style={{ width: `${(left / limit) * 100}%` }} />
+        <div className="link-lost-text">{line}</div>
+        <div className={share === null ? "bar endless" : "bar"}>
+          <i className="wait" style={share === null ? undefined : { width: `${share * 100}%` }} />
         </div>
-        <div className="link-lost-note">{w.linkGivesUp(Math.round(limit / 1000))}</div>
+        <div className="link-lost-note">{note}</div>
       </div>
     </div>
   );
+}
+
+/** Reconnecting: the window closes when the count runs out. */
+function LinkLost({ since, limit, zoom }: { since: number; limit: number; zoom: number }) {
+  const w = W();
+  const left = Math.max(0, limit - since);
+  return <WaitPlate title={w.linkLost} line={w.linkTrying(Math.ceil(since / 1000))} share={left / limit} note={w.linkGivesUp(Math.round(limit / 1000))} zoom={zoom} />;
+}
+
+/** The host answers but sends no picture (its GPU busy, say): nothing closes, the picture comes back by itself. */
+function NoPicture({ since, zoom }: { since: number; zoom: number }) {
+  const w = W();
+  return <WaitPlate title={w.noPicture} line={w.noPictureFor(Math.floor(since / 1000))} share={null} note={w.noPictureWhy} zoom={zoom} />;
 }
 
 /** Mode 2: which monitor is shown; a click shows another. */

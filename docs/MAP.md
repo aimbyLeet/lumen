@@ -90,7 +90,7 @@ UI is React in `web/`; the core returns state and codes, the words live in the U
 | `scene.rs`, `composite.rs`, `extra.rs`, `memory.rs` | host monitors in the window: modes 1–3, mode-3 windows, view memory per machine card |
 | `pace.rs`, `autofec.rs`, `arrival.rs`, `tune.rs`, `clock.rs` | pacing and FEC chosen by the client; RTT and host clock |
 | `status.rs` | `@status` for Lumen Client (`--status-json`) |
-| `link.rs` | a link that does not come back: attempts go on for `LINK_WAIT` (15 s), then the window gives up with `err_host_unreachable` / `err_server_unreachable` / `err_host_offline` (`Loss`, `Patience`, `give_up` → `@status gave_up`) |
+| `link.rs` | a link that does not come back: attempts go on for `LINK_WAIT` (15 s), then the window gives up with `err_host_unreachable` / `err_server_unreachable` / `err_host_offline` (`Loss`, `Patience`, `give_up` → `@status gave_up`); `host_gives_no_picture` — no picture but the host answers: wait, no reconnection |
 | `ui_api.rs`, `overlay.rs` | overlay API: `@overlay` state, hub commands from stdin, the window above the picture; numbers for the overlay |
 | `monitor_pick.rs` | host without monitors: the question, a proposal based on the client's monitor, the answer (`MonitorPick`, `HostWaits`) |
 | `shortcuts.rs`, `paste.rs`, `clipboard.rs`, `audio.rs`, `cursor.rs` | system shortcuts (hook); holding input after Ctrl+V; clipboard; audio; cursor |

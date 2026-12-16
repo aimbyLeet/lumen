@@ -90,6 +90,8 @@ struct Model {
     notice: Option<crate::ui_api::Notice>,
     /// Reconnecting: since when the link is gone.
     link_lost: Option<Instant>,
+    /// The host answers but sends no picture: since when.
+    no_picture: Option<Instant>,
 }
 
 /// What the render thread writes and the overlay's thread reads.
@@ -140,6 +142,18 @@ impl Feed {
 
     pub fn notice(&self) -> Option<crate::ui_api::Notice> {
         self.0.lock().unwrap().notice.clone()
+    }
+
+    pub fn set_no_picture(&self, since: Option<Instant>) {
+        self.0.lock().unwrap().no_picture = since;
+    }
+
+    /// How long the host has sent no picture while it answers.
+    pub fn no_picture(&self, now: Instant) -> Option<crate::ui_api::NoPicture> {
+        let since = self.0.lock().unwrap().no_picture?;
+        Some(crate::ui_api::NoPicture {
+            since_ms: now.saturating_duration_since(since).as_millis() as u64,
+        })
     }
 
     pub fn set_link_lost(&self, since: Option<Instant>) {
@@ -586,7 +600,7 @@ mod tests {
     /// What the page gets: web/client/src/overlay/api.ts has the same (signal::contract).
     #[test]
     fn the_page_has_the_same() {
-        use crate::ui_api::{LinkLost, Notice, OverlayState, TransferState};
+        use crate::ui_api::{LinkLost, NoPicture, Notice, OverlayState, TransferState};
         let t0 = Instant::now();
         let mut stats = feed(t0, 5.0, 2, 3)
             .stats(t0 + Duration::from_secs(2))
@@ -659,6 +673,7 @@ mod tests {
                         since_ms: 4200,
                         limit_ms: 15000,
                     }),
+                    no_picture: Some(NoPicture { since_ms: 3100 }),
                 },
                 OverlayState {
                     picture_scale: 1.0,
@@ -669,6 +684,7 @@ mod tests {
                     transfers_key: 0,
                     notice: None,
                     link_lost: None,
+                    no_picture: None,
                 },
             ],
         );

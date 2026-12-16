@@ -191,6 +191,9 @@ pub struct NetworkVideo {
     /// there were: the report covers the window, not its last connection.
     earlier: Counters,
     replaced: u32,
+    /// The host answers but sends no picture (`link::host_gives_no_picture`):
+    /// since when there is none.
+    no_picture: Option<Instant>,
     /// When the last picture was decoded (stall detection).
     last_frame: Instant,
     dec: Decoding,
@@ -236,6 +239,7 @@ impl NetworkVideo {
             reconnect,
             earlier: Counters::default(),
             replaced: 0,
+            no_picture: None,
             last_frame: Instant::now(),
             dec: Decoding {
                 device: device.clone(),
@@ -448,9 +452,36 @@ impl NetworkVideo {
             self.reconnect = None;
             return Ok(());
         }
-        let why = if rc.session.as_ref().is_none_or(|s| s.ended()) {
+        let ended = rc.session.as_ref().is_none_or(|s| s.ended());
+        let stalled = self.last_frame.elapsed() > STALL;
+        let host = self.conn.counters.lock().unwrap().host;
+        if stalled && !ended && link::host_gives_no_picture(host, Instant::now()) {
+            if self.no_picture.is_none() {
+                println!(
+                    "no picture for {:.1} s, but the host answers and encodes nothing: waiting for it",
+                    self.last_frame.elapsed().as_secs_f64()
+                );
+                self.no_picture = Some(self.last_frame);
+                if let Some(f) = feed {
+                    f.set_no_picture(Some(self.last_frame));
+                }
+            }
+            return Ok(());
+        }
+        if let Some(since) = self.no_picture.take() {
+            if !stalled {
+                println!(
+                    "the host's picture is back after {:.1} s",
+                    since.elapsed().as_secs_f64()
+                );
+            }
+            if let Some(f) = feed {
+                f.set_no_picture(None);
+            }
+        }
+        let why = if ended {
             "the session ended on the server"
-        } else if self.last_frame.elapsed() > STALL {
+        } else if stalled {
             "no picture"
         } else {
             return Ok(());

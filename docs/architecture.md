@@ -62,7 +62,8 @@ internet P2P, with authorization on the server.
      a container with `network_mode: host` (UDP through docker-proxy will not do); VPS pps measured with `iperf3 -u`.
    - "Direct address" mode (like the then `--connect`): connecting by IP without the server — for debugging.
    - One client per host at a time; automatic reconnection — for 15 s (`apps/client/src/link.rs`), then the
-     window closes and the hub says why (host / server unreachable, host offline).
+     window closes and the hub says why (host / server unreachable, host offline). No picture while the host still
+     sends its `HostStats` encoding nothing: no reconnection, the overlay says so and waits.
    - **Done when:** a client on a second machine in another network, after authorization on the server, connects
      to the host through the relay and works (video + input); latency and VPS load — in figures.
 

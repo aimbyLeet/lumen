@@ -364,3 +364,17 @@ section + section {
   background: var(--wait);
   transition: width 0.2s linear;
 }
+
+/* Nothing will close: the bar runs to and fro. */
+.bar.endless i {
+  width: 30%;
+  animation: bar-endless 1.6s ease-in-out infinite alternate;
+}
+@keyframes bar-endless {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(233%);
+  }
+}

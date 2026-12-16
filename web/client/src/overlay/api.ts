@@ -85,6 +85,8 @@ export type OverlayState = {
   notice: { code: "two_windows_on_one_monitor"; serial: number } | null;
   /** Reconnecting: the link is gone since `since_ms` ago, the window gives up at `limit_ms`. */
   link_lost: { since_ms: number; limit_ms: number } | null;
+  /** The host answers but sends no picture since `since_ms` ago (its GPU busy, say): no reconnection, nothing closes. */
+  no_picture: { since_ms: number } | null;
 };
 
 export const overlayApi = {
