@@ -1,16 +1,20 @@
 //! An app's log file: what its child process prints, with the local time.
 //! Files `<name>-YYYY-MM-DD-HH-MM-SS.log` (when the file was started) next to
-//! the `<name>.log` the log is made for; the newest [`KEEP`] stay. A new file
-//! starts with each session ([`Log::new_file`]) and when one grows over
-//! [`MAX_BYTES`].
+//! the `<name>.log` the log is made for; the newest stay, [`KEEP_BYTES`] in
+//! all and at most [`KEEP`] files. A new file starts with each session
+//! ([`Log::new_file`]) and when one grows over [`MAX_BYTES`].
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Files kept, the current one included.
-const KEEP: usize = 10;
+/// Files kept at most, the current one included. By count alone (10 before),
+/// a series of short reconnections pushed the day's long sessions out of a
+/// user's host log (2026-12-15): it is the bytes that are bounded.
+const KEEP: usize = 200;
+/// The files kept, in bytes: the old ones and a full current one.
+const KEEP_BYTES: u64 = 100 << 20;
 const MAX_BYTES: u64 = 10 << 20;
 /// What the window shows: the end of the file.
 const TAIL_BYTES: u64 = 256 << 10;
@@ -101,10 +105,26 @@ fn start_file(base: &Path) -> PathBuf {
         })
         .find(|p| old.last().is_none_or(|last| p > last))
         .unwrap();
-    for p in &old[..old.len().saturating_sub(KEEP - 1)] {
+    let sizes: Vec<u64> = old
+        .iter()
+        .map(|p| fs::metadata(p).map_or(0, |m| m.len()))
+        .collect();
+    for p in &old[..to_remove(&sizes)] {
         let _ = fs::remove_file(p);
     }
     path
+}
+
+/// How many of the oldest files (`sizes` oldest first) go, so that with a new
+/// one at most `KEEP` stay, and the rest leave it room up to `KEEP_BYTES`.
+fn to_remove(sizes: &[u64]) -> usize {
+    let mut n = sizes.len().saturating_sub(KEEP - 1);
+    let mut kept: u64 = sizes[n..].iter().sum();
+    while n < sizes.len() && kept + MAX_BYTES > KEEP_BYTES {
+        kept -= sizes[n];
+        n += 1;
+    }
+    n
 }
 
 /// Removes the files of earlier builds: `<name>.log`, `<name>.log.1`, `<name>.N.log`.
@@ -212,6 +232,21 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_newest_files_stay_within_the_bytes_and_the_count() {
+        const MB: u64 = 1 << 20;
+        // Small sessions: the count bounds them.
+        assert_eq!(to_remove(&vec![MB / 100; KEEP + 5]), 6);
+        // Full files: 9 leave room for a new one in 100 MB.
+        assert_eq!(to_remove(&[10 * MB; 12]), 3);
+        // One full file among small ones: the oldest go until it fits.
+        let mut v = vec![10 * MB; 9];
+        v.push(MB);
+        assert_eq!(to_remove(&v), 1);
+        assert_eq!(to_remove(&[]), 0);
+        assert_eq!(to_remove(&[KEEP_BYTES]), 1);
     }
 
     #[test]
