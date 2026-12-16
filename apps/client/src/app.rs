@@ -9,8 +9,8 @@ use clap::Parser;
 use crate::net::{self, Connection};
 use crate::present::Presenter;
 use crate::render::{
-    Clear, Expected, InputScript, Mode, NetworkVideo, OpenSession, Reconnect, Renderer,
-    TestPattern, VideoFile,
+    Clear, Expected, InputScript, Mode, NetworkVideo, Opener, Reconnect, Renderer, TestPattern,
+    VideoFile,
 };
 use crate::window::{self, Window};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
@@ -268,16 +268,35 @@ fn host_updates(e: &anyhow::Error) -> bool {
 const HOST_UPDATE_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// The first session through the server: retried every second until it
-/// opens or fails for good (e.g. the network is not up yet after login).
-fn first_session(open: &mut OpenSession) -> Result<(Connection, signal::ClientSession)> {
+/// opens or fails for good (e.g. the network is not up yet after login);
+/// without the link for `link::LINK_WAIT` it gives up.
+fn first_session(opener: &Opener) -> Result<(Connection, signal::ClientSession)> {
+    use std::sync::mpsc::RecvTimeoutError;
     let mut last = String::new();
-    let started = std::time::Instant::now();
+    let started = Instant::now();
+    let mut patience = crate::link::Patience::new(started);
     loop {
-        match open() {
+        let attempt = opener.spawn();
+        let result = loop {
+            let now = Instant::now();
+            if let Some(loss) = patience.waiting(opener.reached.get(), now) {
+                return Err(crate::link::give_up(loss, false));
+            }
+            match attempt.recv_timeout(patience.deadline() - now) {
+                Ok(r) => break r,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => bail!("the session's opener stopped"),
+            }
+        };
+        match result {
             Ok(s) => return Ok(s),
             Err(e) if is_permanent(&e) => return Err(e),
             Err(e) if host_updates(&e) && started.elapsed() > HOST_UPDATE_WAIT => return Err(e),
             Err(e) => {
+                if let Some(loss) = patience.failed(&e, opener.reached.get(), Instant::now()) {
+                    println!("cannot connect: {e:#}");
+                    return Err(crate::link::give_up(loss, false));
+                }
                 crate::status::retrying(&e);
                 let msg = format!("{e:#}");
                 if msg != last {
@@ -430,8 +449,10 @@ fn open_via_server(
     token: &transport::HostToken,
     quality: signal::Quality,
     base: &net::Options,
+    reached: &crate::link::Reached,
 ) -> Result<(Connection, signal::ClientSession)> {
     let session = signal::connect_to_host(cfg, creds, token.lookup(), quality)?;
+    reached.set(true);
     let addrs: Vec<SocketAddr> = session
         .addrs
         .iter()
@@ -832,12 +853,19 @@ fn connect(
     )?;
     // The player and the files live with the sessions' opener: through every
     // reconnection.
-    let mut open: OpenSession = Box::new(move || {
-        let _ = &player;
-        open_via_server(&cfg, &creds, &token, quality, &opts)
-    });
+    let reached = crate::link::Reached::default();
+    let opener = Opener::new(
+        Box::new({
+            let reached = reached.clone();
+            move || {
+                let _ = &player;
+                open_via_server(&cfg, &creds, &token, quality, &opts, &reached)
+            }
+        }),
+        reached,
+    );
     crate::status::connecting();
-    let (conn, session) = first_session(&mut open)?;
+    let (conn, session) = first_session(&opener)?;
     crate::status::streaming(&conn);
     let f = conn.format;
     println!(
@@ -854,7 +882,7 @@ fn connect(
         script,
         args.frame_hashes.as_deref(),
         args.frame_log.as_deref(),
-        Some(Reconnect::new(open, session, is_permanent)),
+        Some(Reconnect::new(opener, session, is_permanent)),
     )
 }
 

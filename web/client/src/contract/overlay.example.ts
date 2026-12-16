@@ -4,6 +4,10 @@ import type { OverlayState } from "../overlay/api";
 
 export const examples = [
   {
+    "link_lost": {
+      "limit_ms": 15000,
+      "since_ms": 4200
+    },
     "notice": {
       "code": "two_windows_on_one_monitor",
       "serial": 1
@@ -111,6 +115,7 @@ export const examples = [
     }
   },
   {
+    "link_lost": null,
     "notice": null,
     "picture_scale": 1.0,
     "stats": null,

@@ -130,5 +130,9 @@ export const examples = [
   },
   {
     "event": "no_monitors"
+  },
+  {
+    "code": "err_host_unreachable|lost",
+    "event": "gave_up"
   }
 ] satisfies VideoStatus[];

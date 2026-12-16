@@ -75,6 +75,12 @@ pub fn reconnecting(why: &str) {
     emit(json!({ "event": "reconnecting", "reason": why }));
 }
 
+/// No connection for `link::LINK_WAIT`: the window closes, the hub says why
+/// (`err_…|lost` or `err_…|connect`).
+pub fn gave_up(code: &str) {
+    emit(json!({ "event": "gave_up", "code": code }));
+}
+
 /// An attempt failed and will be repeated: the host did not answer (with
 /// the routes to its addresses), or anything else (host offline, server
 /// unreachable).
@@ -179,6 +185,7 @@ mod contract {
                 ),
                 crate::monitor_pick::question(1, (2880, 1800, 150)),
                 json!({ "event": "no_monitors" }),
+                json!({ "event": "gave_up", "code": "err_host_unreachable|lost" }),
             ],
         );
     }

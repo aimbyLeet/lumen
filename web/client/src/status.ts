@@ -8,6 +8,7 @@ export type Status = { tone: Tone; pill: string };
 const W = words(
   {
     videoFailed: "Video error",
+    noLink: "No connection",
     connecting: "Connecting",
     waiting: "Waiting",
     reconnecting: "Reconnecting",
@@ -40,6 +41,7 @@ const W = words(
   },
   {
     videoFailed: "Ошибка видео",
+    noLink: "Нет связи",
     connecting: "Подключение",
     waiting: "Ожидание",
     reconnecting: "Переподключение",
@@ -73,6 +75,8 @@ const W = words(
 );
 
 export const videoFailed = (): Status => ({ tone: "bad", pill: W().videoFailed });
+/** The video window gave up: no link for 15 s. */
+export const linkFailed = (): Status => ({ tone: "bad", pill: W().noLink });
 
 export function videoStatus(v: VideoStatus): Status {
   const w = W();
@@ -91,6 +95,8 @@ export function videoStatus(v: VideoStatus): Status {
       return { tone: "wait", pill: w.monitorWanted };
     case "no_monitors":
       return { tone: "bad", pill: w.noMonitors };
+    case "gave_up":
+      return linkFailed();
   }
 }
 

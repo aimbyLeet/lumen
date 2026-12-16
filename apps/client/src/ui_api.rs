@@ -132,6 +132,14 @@ pub struct Notice {
     pub serial: u32,
 }
 
+/// The link is gone and a new session is being opened: the picture is old.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LinkLost {
+    pub since_ms: u64,
+    /// When the window gives up (`link::LINK_WAIT`).
+    pub limit_ms: u64,
+}
+
 /// What the page gets (web/client/src/overlay/api.ts has the same).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OverlayState {
@@ -146,6 +154,7 @@ pub struct OverlayState {
     pub transfers: Vec<TransferState>,
     pub transfers_key: u32,
     pub notice: Option<Notice>,
+    pub link_lost: Option<LinkLost>,
 }
 
 /// What the page or the hub asks for.
@@ -312,17 +321,24 @@ fn send_state(owner: isize, feed: &Feed, transfers: &Mutex<Vec<Transfer>>) {
             .collect();
         let view = feed.view_info();
         let notice = feed.notice();
+        let link_lost = feed.link_lost(now);
         let picture_scale = picture_on_screen(owner).map_or(1.0, |(_, s)| s);
         let key = TRANSFERS_KEY.load(Ordering::Relaxed);
         // What must show at once, whatever the pace.
         let sign = format!(
-            "{stats_shown} {key} {notice:?} {view:?} {picture_scale} {}",
-            list.len()
+            "{stats_shown} {key} {notice:?} {view:?} {picture_scale} {} {}",
+            list.len(),
+            link_lost.is_some()
         );
         let going = list
             .iter()
             .any(|t| matches!(t.stage, "waiting" | "running" | "checking"));
-        let pace = if stats_shown || going { BUSY } else { IDLE };
+        // The reconnection's count goes on.
+        let pace = if stats_shown || going || link_lost.is_some() {
+            BUSY
+        } else {
+            IDLE
+        };
         if said
             .as_ref()
             .is_some_and(|(at, s)| *s == sign && now - *at < pace)
@@ -337,6 +353,7 @@ fn send_state(owner: isize, feed: &Feed, transfers: &Mutex<Vec<Transfer>>) {
             transfers: list,
             transfers_key: key,
             notice,
+            link_lost,
         };
         let Ok(json) = serde_json::to_string(&state) else {
             continue;

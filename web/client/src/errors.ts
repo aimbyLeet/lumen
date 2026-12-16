@@ -13,6 +13,9 @@ const EN = {
   // Lumen Client
   err_video_start: (d) => `Could not start the video window: ${d}`,
   err_video_exit: (d) => `The video window closed with an error (${d})`,
+  err_host_unreachable: () => "No connection to the remote machine",
+  err_server_unreachable: () => "No connection to the server",
+  err_host_offline: () => "The remote machine is offline",
   err_name_locked: () => "To change the name, remove all machines from the list",
   err_name_invalid: () => "Name: Latin letters, digits and signs only, up to 64 characters",
   err_name_required: () => "Enter your name",
@@ -99,6 +102,9 @@ const RU: Record<keyof typeof EN, Say> = {
   // Lumen Client
   err_video_start: (d) => `Не удалось запустить окно видео: ${d}`,
   err_video_exit: (d) => `Окно видео закрылось с ошибкой (${d})`,
+  err_host_unreachable: () => "Нет связи с удалённой машиной",
+  err_server_unreachable: () => "Нет связи с сервером",
+  err_host_offline: () => "Удалённая машина не в сети",
   err_name_locked: () => "Чтобы изменить имя, удалите все машины из списка",
   err_name_invalid: () => "Имя: только латинские буквы, цифры и знаки, до 64 символов",
   err_name_required: () => "Введите имя",

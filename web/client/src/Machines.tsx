@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { api, type AppState, type Card, type Run } from "./api";
 import { errorText } from "./errors";
+import { LinkDialog, linkProblem } from "./LinkDialog";
 import { words } from "./i18n";
-import { buttonLabel, cardStatus, versionDetail, videoFailed, videoStatus, videoTitle } from "./status";
+import { buttonLabel, cardStatus, linkFailed, versionDetail, videoFailed, videoStatus, videoTitle } from "./status";
 import { certProblem, TrustDialog, type CertProblem } from "./TrustDialog";
 import { Confirm, Dialog, Icon, Pill, TokenInput } from "./ui";
 import { serverName } from "./units";
@@ -95,7 +96,7 @@ function Row({ c, s, busy, run, onRemove, onRestart }: { c: Card; s: AppState; b
   const w = W();
   const session = s.video?.card === c.id ? s.video.status : null;
   const failed = s.last_video?.card === c.id && !!s.last_video.error;
-  const st = session ? videoStatus(session) : failed ? videoFailed() : cardStatus(c, s.version);
+  const st = session ? videoStatus(session) : failed ? (linkProblem(s.last_video?.error) ? linkFailed() : videoFailed()) : cardStatus(c, s.version);
   const b = c.button;
   const usable = !session && b.enabled && (b.op === "connect" || b.op === "update");
   // The server's key changed (or is not trusted yet): the user decides, the button asks.
@@ -297,11 +298,25 @@ function RestartDialog({ card, onClose, onRestart }: { card: Card; onClose: () =
   );
 }
 
+/** The give-up already shown: kept over the view's coming and going (another tab and back). */
+let seenLink = "";
+
 export function Machines({ s, busy, run, onNote }: { s: AppState; busy: boolean; run: Run; onNote: (n: string) => void }) {
   const w = W();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Card | null>(null);
   const [restarting, setRestarting] = useState<Card | null>(null);
+  // The video window gave up on the link: why, once, until OK (the same failure stays on the card).
+  const [, redraw] = useState(0);
+  // A new connection clears the last failure: the same one again is news.
+  if (!s.last_video) seenLink = "";
+  const link = linkProblem(s.last_video?.error);
+  const linkKey = s.last_video ? `${s.last_video.card}|${s.last_video.error}` : "";
+  const linkCard = link && linkKey !== seenLink ? s.cards.find((c) => c.id === s.last_video?.card) : undefined;
+  const closeLink = () => {
+    seenLink = linkKey;
+    redraw((n) => n + 1);
+  };
   return (
     <section className="view">
       <header className="view-head">
@@ -351,6 +366,7 @@ export function Machines({ s, busy, run, onNote }: { s: AppState; busy: boolean;
           }}
         />
       )}
+      {link && linkCard && <LinkDialog machine={linkCard.machine || w.machine} code={link.code} lost={link.lost} onClose={closeLink} />}
       {removing && (
         <RemoveDialog
           card={removing}

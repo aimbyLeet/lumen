@@ -88,6 +88,8 @@ struct Model {
     points: VecDeque<Point>,
     view: ViewInfo,
     notice: Option<crate::ui_api::Notice>,
+    /// Reconnecting: since when the link is gone.
+    link_lost: Option<Instant>,
 }
 
 /// What the render thread writes and the overlay's thread reads.
@@ -138,6 +140,20 @@ impl Feed {
 
     pub fn notice(&self) -> Option<crate::ui_api::Notice> {
         self.0.lock().unwrap().notice.clone()
+    }
+
+    pub fn set_link_lost(&self, since: Option<Instant>) {
+        self.0.lock().unwrap().link_lost = since;
+    }
+
+    /// While reconnecting: how long the link has been gone, and when the
+    /// window gives up.
+    pub fn link_lost(&self, now: Instant) -> Option<crate::ui_api::LinkLost> {
+        let since = self.0.lock().unwrap().link_lost?;
+        Some(crate::ui_api::LinkLost {
+            since_ms: now.saturating_duration_since(since).as_millis() as u64,
+            limit_ms: crate::link::LINK_WAIT.as_millis() as u64,
+        })
     }
 }
 
@@ -570,7 +586,7 @@ mod tests {
     /// What the page gets: web/client/src/overlay/api.ts has the same (signal::contract).
     #[test]
     fn the_page_has_the_same() {
-        use crate::ui_api::{Notice, OverlayState, TransferState};
+        use crate::ui_api::{LinkLost, Notice, OverlayState, TransferState};
         let t0 = Instant::now();
         let mut stats = feed(t0, 5.0, 2, 3)
             .stats(t0 + Duration::from_secs(2))
@@ -639,6 +655,10 @@ mod tests {
                         code: "two_windows_on_one_monitor",
                         serial: 1,
                     }),
+                    link_lost: Some(LinkLost {
+                        since_ms: 4200,
+                        limit_ms: 15000,
+                    }),
                 },
                 OverlayState {
                     picture_scale: 1.0,
@@ -648,6 +668,7 @@ mod tests {
                     transfers: Vec::new(),
                     transfers_key: 0,
                     notice: None,
+                    link_lost: None,
                 },
             ],
         );

@@ -59,7 +59,9 @@ export type VideoStatus =
   /** The host has no monitor: it asks for ours (`ask` — the question's number), `suggest` — like this computer's. */
   | { event: "monitor_wanted"; ask: number; suggest: MonitorChoice; resolutions: Resolution[]; scales: number[] }
   /** The host has no monitor, and none can be made (no Lumen VDD there). */
-  | { event: "no_monitors" };
+  | { event: "no_monitors" }
+  /** No link for 15 s: the window closes; `code` — why (`err_…|lost` or `err_…|connect`, LinkDialog). */
+  | { event: "gave_up"; code: string };
 
 export type Settings = {
   name: string;

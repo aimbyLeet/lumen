@@ -23,6 +23,9 @@ const W = words(
     noDownloads: "No downloads in this session",
     clipboard: "Clipboard",
     noFiles: "No files",
+    linkLost: "Connection lost",
+    linkTrying: (s: number) => `Reconnecting… ${s} s`,
+    linkGivesUp: (s: number) => `If the connection is not back in ${s} seconds, the session closes`,
   },
   {
     stats: "Статистика",
@@ -41,6 +44,9 @@ const W = words(
     noDownloads: "Загрузок в этой сессии нет",
     clipboard: "Буфер",
     noFiles: "Файлов нет",
+    linkLost: "Связь потеряна",
+    linkTrying: (s: number) => `Переподключение… ${s} с`,
+    linkGivesUp: (s: number) => `Если связь не вернётся за ${s} секунд, сессия закроется`,
   },
 );
 
@@ -79,7 +85,8 @@ export function Overlay() {
 
   const switcher = !!s && s.view.mode === "one" && s.view.count > 1;
   const stats = s?.stats_shown ? s.stats : null;
-  const visible = !!stats || rows !== null || noticeShown || switcher;
+  const lost = s?.link_lost ?? null;
+  const visible = !!stats || rows !== null || noticeShown || switcher || !!lost;
 
   // The blocks' scale follows the window's width (overlayZoom): anew at once when the core resizes the window.
   useEffect(() => {
@@ -115,11 +122,35 @@ export function Overlay() {
   const [x, y, w, h] = s.view.mode === "all" ? s.view.first : [0, 0, 1, 1];
   const zoom = overlayZoom(s.picture_scale, window.innerWidth * w);
   return (
-    <div className="stage" style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`, ["--k" as string]: zoom }}>
-      {switcher && <Switcher count={s.view.count} active={s.view.active} />}
-      {stats && <StatsBlock s={stats} />}
-      {rows && <Transfers rows={rows} all={s.transfers} />}
-      {noticeShown && notice && <div className="notice">{noticeText(notice.code)}</div>}
+    <>
+      {lost && <LinkLost since={lost.since_ms} limit={lost.limit_ms} zoom={zoom} />}
+      <div className="stage" style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`, ["--k" as string]: zoom }}>
+        {switcher && <Switcher count={s.view.count} active={s.view.active} />}
+        {stats && <StatsBlock s={stats} />}
+        {rows && <Transfers rows={rows} all={s.transfers} />}
+        {noticeShown && notice && <div className="notice">{noticeText(notice.code)}</div>}
+      </div>
+    </>
+  );
+}
+
+/** Reconnecting: the picture is old — the whole window dims, a plate says how long the reconnection has gone. */
+function LinkLost({ since, limit, zoom }: { since: number; limit: number; zoom: number }) {
+  const w = W();
+  const left = Math.max(0, limit - since);
+  return (
+    <div className="link-lost-scrim">
+      <div className="link-lost" style={{ ["--k" as string]: zoom }}>
+        <div className="link-lost-head">
+          <span className="link-lost-spinner" />
+          <b>{w.linkLost}</b>
+        </div>
+        <div className="link-lost-text">{w.linkTrying(Math.ceil(since / 1000))}</div>
+        <div className="bar">
+          <i className="wait" style={{ width: `${(left / limit) * 100}%` }} />
+        </div>
+        <div className="link-lost-note">{w.linkGivesUp(Math.round(limit / 1000))}</div>
+      </div>
     </div>
   );
 }

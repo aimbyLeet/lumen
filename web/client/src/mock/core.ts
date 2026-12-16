@@ -183,6 +183,12 @@ export const SCENES: Record<string, { title: string; make: () => Scene }> = {
     title: "Окно видео упало",
     make: () => ({ cards: CONCEPT(), last_video: { card: 1, error: "exit code 1: NVDEC is not available on this GPU" } }),
   },
+  // The video window gave up after 15 s; the hub comes forward with why.
+  lostHost: { title: "Связь прервалась — нет связи с машиной (WG)", make: () => ({ cards: CONCEPT(), last_video: { card: 1, error: "err_host_unreachable|lost" } }) },
+  lostServer: { title: "Связь прервалась — нет связи с сервером", make: () => ({ cards: CONCEPT(), last_video: { card: 1, error: "err_server_unreachable|lost" } }) },
+  lostOffline: { title: "Связь прервалась — машина не в сети", make: () => ({ cards: CONCEPT(), last_video: { card: 1, error: "err_host_offline|lost" } }) },
+  connectHost: { title: "Не удалось подключиться — нет связи с машиной", make: () => ({ cards: CONCEPT(), last_video: { card: 1, error: "err_host_unreachable|connect" } }) },
+  connectServer: { title: "Не удалось подключиться — нет связи с сервером", make: () => ({ cards: CONCEPT(), last_video: { card: 1, error: "err_server_unreachable|connect" } }) },
   outdated: { title: "Версия устарела: жёлтый футер", make: () => ({ cards: CONCEPT(), update: { ...NEWER } }) },
   updating: { title: "Обновление скачивается", make: () => ({ cards: CONCEPT(), update: { ...NEWER, phase: "downloading" } }) },
   updateFailed: { title: "Обновление не удалось", make: () => ({ cards: CONCEPT(), update: { ...NEWER, error: "err_update_sha" } }) },

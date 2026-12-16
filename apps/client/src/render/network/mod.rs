@@ -14,6 +14,7 @@ use protocol::{ControlMessage, InputEvent};
 use super::{InputScript, ViewCache};
 use crate::composite::Composite;
 use crate::cursor::CursorOverlay;
+use crate::link::{self, Patience, Reached};
 use crate::scene::{self, Scene};
 use hashes::HashSink;
 use pointer::Pointer;
@@ -46,25 +47,61 @@ pub type OpenSession = Box<dyn FnMut() -> Result<(Connection, ClientSession)> + 
 /// Errors a retry cannot fix (no approval any more, unknown token).
 pub type IsPermanent = fn(&anyhow::Error) -> bool;
 
-/// Automatic reconnection (server mode): when the session dies, a new one is
-/// opened on a background thread while the last picture stays on screen.
-pub struct Reconnect {
+/// An attempt's outcome, from its thread.
+pub type Attempt = Receiver<Result<(Connection, ClientSession)>>;
+
+/// Opens sessions on a thread of their own: an attempt that hangs (a server
+/// out of reach) does not hold whoever waits for it past its deadline.
+#[derive(Clone)]
+pub struct Opener {
     open: Arc<Mutex<OpenSession>>,
+    /// Set by `open` once the server has given the session.
+    pub reached: Reached,
+}
+
+impl Opener {
+    pub fn new(open: OpenSession, reached: Reached) -> Self {
+        Opener {
+            open: Arc::new(Mutex::new(open)),
+            reached,
+        }
+    }
+
+    pub fn spawn(&self) -> Attempt {
+        self.reached.set(false);
+        let open = self.open.clone();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let result = (open.lock().unwrap())();
+            let _ = tx.send(result);
+        });
+        rx
+    }
+}
+
+/// Automatic reconnection (server mode): when the session dies, a new one is
+/// opened on a background thread while the last picture stays on screen; it
+/// gives up after `link::LINK_WAIT` without the link.
+pub struct Reconnect {
+    opener: Opener,
     permanent: IsPermanent,
     session: Option<ClientSession>,
-    pending: Option<Receiver<Result<(Connection, ClientSession)>>>,
+    pending: Option<Attempt>,
     lost_at: Option<Instant>,
+    /// While reconnecting: since when the link is gone.
+    patience: Option<Patience>,
     next_try: Instant,
 }
 
 impl Reconnect {
-    pub fn new(open: OpenSession, session: ClientSession, permanent: IsPermanent) -> Self {
+    pub fn new(opener: Opener, session: ClientSession, permanent: IsPermanent) -> Self {
         Reconnect {
-            open: Arc::new(Mutex::new(open)),
+            opener,
             permanent,
             session: Some(session),
             pending: None,
             lost_at: None,
+            patience: None,
             next_try: Instant::now(),
         }
     }
@@ -340,7 +377,10 @@ impl NetworkVideo {
         let Some(rc) = self.reconnect.as_mut() else {
             return Ok(());
         };
+        let feed = self.overlay.as_ref().map(|(f, _)| f);
         if let Some(rx) = &rc.pending {
+            let now = Instant::now();
+            let reached = rc.opener.reached.get();
             match rx.try_recv() {
                 Ok(Ok((conn, session))) => {
                     let lost = rc.lost_at.take().map_or(0.0, |t| t.elapsed().as_secs_f64());
@@ -359,18 +399,36 @@ impl NetworkVideo {
                     self.mon.scene_of = None;
                     rc.session = Some(session);
                     rc.pending = None;
+                    rc.patience = None;
+                    if let Some(f) = feed {
+                        f.set_link_lost(None);
+                    }
                     self.last_frame = Instant::now();
                     self.pointer.host_pointer = None;
                     self.pointer.shape_requested = None;
                 }
                 Ok(Err(e)) if (rc.permanent)(&e) => return Err(e.context("cannot reconnect")),
                 Ok(Err(e)) => {
+                    if let Some(p) = rc.patience.as_mut() {
+                        if let Some(loss) = p.failed(&e, reached, now) {
+                            println!("reconnect failed: {e:#}");
+                            return Err(link::give_up(loss, true));
+                        }
+                        if let Some(f) = feed {
+                            f.set_link_lost(Some(p.since()));
+                        }
+                    }
                     crate::status::retrying(&e);
                     println!("reconnect failed: {e:#}; retrying");
                     rc.pending = None;
                     rc.next_try = Instant::now() + RETRY;
                 }
-                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Empty) => {
+                    if let Some(loss) = rc.patience.as_ref().and_then(|p| p.waiting(reached, now)) {
+                        println!("no answer to the reconnection yet");
+                        return Err(link::give_up(loss, true));
+                    }
+                }
                 Err(TryRecvError::Disconnected) => rc.pending = None,
             }
             return Ok(());
@@ -395,16 +453,15 @@ impl NetworkVideo {
         if rc.lost_at.is_none() {
             println!("connection lost ({why}); reconnecting");
             crate::status::reconnecting(why);
-            rc.lost_at = Some(Instant::now());
+            let now = Instant::now();
+            rc.lost_at = Some(now);
+            rc.patience = Some(Patience::new(now));
+            if let Some(f) = feed {
+                f.set_link_lost(Some(now));
+            }
         }
         rc.session = None; // ends the old session on the server
-        let open = rc.open.clone();
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = (open.lock().unwrap())();
-            let _ = tx.send(result);
-        });
-        rc.pending = Some(rx);
+        rc.pending = Some(rc.opener.spawn());
         Ok(())
     }
 

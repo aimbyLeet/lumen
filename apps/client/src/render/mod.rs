@@ -6,7 +6,7 @@ mod checks;
 mod network;
 
 pub use checks::{Clear, InputScript, TestPattern, VideoFile};
-pub use network::{Decode, Mode, NetworkVideo, OpenSession, Reconnect};
+pub use network::{Decode, Mode, NetworkVideo, Opener, Reconnect};
 
 use std::collections::HashMap;
 

@@ -173,6 +173,13 @@ impl Video {
     pub fn finished(&mut self) -> Option<String> {
         match self.child.try_wait() {
             Ok(Some(code)) if code.success() => Some(String::new()),
+            // No link for 15 s: why, as a code (`err_…|lost`, `err_…|connect`).
+            Ok(Some(_)) if self.status()["event"] == "gave_up" => Some(
+                self.status()["code"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            ),
             Ok(Some(code)) => {
                 let e = self.last_error.lock().unwrap().clone();
                 Some(if e.is_empty() {

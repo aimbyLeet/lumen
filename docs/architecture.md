@@ -61,7 +61,8 @@ internet P2P, with authorization on the server.
    - The relay must sustain ≈ 1 Gbit/s each way (≈ 100k datagrams/s): batched I/O,
      a container with `network_mode: host` (UDP through docker-proxy will not do); VPS pps measured with `iperf3 -u`.
    - "Direct address" mode (like the then `--connect`): connecting by IP without the server — for debugging.
-   - One client per host at a time; automatic reconnection.
+   - One client per host at a time; automatic reconnection — for 15 s (`apps/client/src/link.rs`), then the
+     window closes and the hub says why (host / server unreachable, host offline).
    - **Done when:** a client on a second machine in another network, after authorization on the server, connects
      to the host through the relay and works (video + input); latency and VPS load — in figures.
 

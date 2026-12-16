@@ -20,6 +20,8 @@ mod cursor;
 mod extra;
 mod layout;
 #[cfg(any(windows, lumen_check))]
+mod link;
+#[cfg(any(windows, lumen_check))]
 mod live;
 #[cfg(any(windows, lumen_check))]
 mod memory;

@@ -702,6 +702,11 @@ header states it in words (green — “All good”, yellow — worth a look, re
   <tr><td>Connecting / Connected / Waiting / Reconnecting</td><td>The session's progress. The video window appears only when the host has answered.</td></tr>
   <tr><td>No answer</td><td>The host does not answer over the network, the program keeps trying
       (<a href="#network">section 4</a>, <a href="#trouble-apps">15.2</a>).</td></tr>
+  <tr><td>No connection (after a session or a connection attempt)</td><td>The link was gone for 15 seconds: the
+      video window closed (while it reconnected, the picture was dimmed with a countdown), and a window said why —
+      no connection to the remote machine (the server is reachable: check WireGuard / Tailscale on both computers),
+      no connection to the server (check this computer's internet), or the remote machine is offline. A short
+      drop of up to 15 seconds is not noticed: the session goes on by itself.</td></tr>
   <tr><td>Choosing a monitor / No monitors</td><td>A machine without a monitor (<a href="#headless">8.5</a>).</td></tr>
   <tr><td>Video error</td><td>The video window closed with an error: the reason is in the log. The status stays until the next connection.</td></tr>
 </table>
