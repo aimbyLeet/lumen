@@ -87,41 +87,61 @@ impl Content {
     }
 }
 
-/// A picture copied goes to the other side if its formats come to at most
-/// this much (a 4K picture as a DIB is 33 MB); a bigger one goes without its
-/// `CF_DIB` (Windows makes it from the `CF_DIBV5` on a paste), or as PNG only,
-/// if it has one that fits.
-pub const IMAGE_LIMIT: usize = 64 << 20;
+/// The most a picture read from the clipboard passes the `clip-agent` pipe
+/// with (an 8K one: PNG and `CF_DIBV5`, 133 MB the latter).
+pub const IMAGE_LIMIT: usize = 256 << 20;
 
-/// A picture's formats that fit [`IMAGE_LIMIT`]: all of them; or, too much,
-/// without `CF_DIB` when there is a `CF_DIBV5` (the same pixels: Windows
-/// makes one from the other); or the PNG alone; or nothing. No format is
-/// changed: the ones kept go byte for byte.
-pub fn fit_image(parts: Vec<(ImageFormat, Vec<u8>)>) -> Vec<(ImageFormat, Vec<u8>)> {
+/// A picture's formats, each as the clipboard holds it.
+type Parts = Vec<(ImageFormat, Vec<u8>)>;
+
+/// A picture's formats that fit `limit`, kept byte for byte: all of them;
+/// or without `CF_DIB` when there is a `CF_DIBV5` (the same pixels: Windows
+/// makes one from the other on a paste); or the PNG alone. `Err`: none of
+/// that fits — the formats left (without that `CF_DIB`).
+fn fit_within(parts: Parts, limit: usize) -> Result<Parts, Parts> {
     let total = |p: &[(ImageFormat, Vec<u8>)]| p.iter().map(|(_, b)| b.len()).sum::<usize>();
-    if total(&parts) <= IMAGE_LIMIT {
-        return parts;
+    if total(&parts) <= limit {
+        return Ok(parts);
     }
     let has_v5 = parts.iter().any(|(f, _)| *f == ImageFormat::DibV5);
-    let parts: Vec<_> = parts
+    let mut parts: Vec<_> = parts
         .into_iter()
         .filter(|(f, _)| !(has_v5 && *f == ImageFormat::Dib))
         .collect();
-    if total(&parts) <= IMAGE_LIMIT {
-        return parts;
+    if total(&parts) <= limit {
+        return Ok(parts);
     }
-    parts
-        .into_iter()
-        .filter(|(f, b)| *f == ImageFormat::Png && b.len() <= IMAGE_LIMIT)
-        .collect()
+    match parts
+        .iter()
+        .position(|(f, b)| *f == ImageFormat::Png && b.len() <= limit)
+    {
+        Some(i) => Ok(vec![parts.swap_remove(i)]),
+        None => Err(parts),
+    }
 }
 
-/// [`fit_image`], as the files service takes it (format numbers).
+/// A picture's formats that pass the `clip-agent` pipe ([`IMAGE_LIMIT`],
+/// [`fit_within`]); empty: nothing fits.
+pub fn fit_image(parts: Vec<(ImageFormat, Vec<u8>)>) -> Vec<(ImageFormat, Vec<u8>)> {
+    fit_within(parts, IMAGE_LIMIT).unwrap_or_default()
+}
+
+/// A picture copied, as it goes to the other side (format numbers, for the
+/// files service): onto its clipboard if what fits
+/// [`CLIP_LIMIT`](crate::files::CLIP_LIMIT) ([`fit_within`]: a 4K screenshot
+/// as PNG and `CF_DIBV5`, a bigger one as PNG alone); otherwise one format,
+/// over the limit — the files service makes it a file that goes into
+/// `Downloads\Lumen` on a paste there: the PNG, or else the raster.
 pub fn image_to_send(parts: Vec<(ImageFormat, Vec<u8>)>) -> Vec<(u8, Vec<u8>)> {
-    fit_image(parts)
-        .into_iter()
-        .map(|(f, b)| (f as u8, b))
-        .collect()
+    let kept = match fit_within(parts, crate::files::CLIP_LIMIT as usize) {
+        Ok(kept) => kept,
+        Err(left) => left
+            .into_iter()
+            .min_by_key(|(f, _)| *f as u8)
+            .into_iter()
+            .collect(),
+    };
+    kept.into_iter().map(|(f, b)| (f as u8, b)).collect()
 }
 
 enum Ask {
@@ -293,33 +313,71 @@ mod tests {
         assert_eq!(a.changes(), [Content::Text("потом".into())]);
     }
 
-    #[test]
-    fn big_pictures_go_as_png_only() {
-        let big = vec![0u8; IMAGE_LIMIT];
-        let sent = image_to_send(vec![
-            (ImageFormat::Png, vec![1; 10]),
-            (ImageFormat::Dib, big),
-        ]);
-        assert_eq!(sent, vec![(ImageFormat::Png as u8, vec![1; 10])]);
+    fn part(f: ImageFormat, len: usize) -> (ImageFormat, Vec<u8>) {
+        (f, vec![f as u8; len])
     }
 
     #[test]
-    fn a_4k_picture_goes_without_its_dib() {
-        // A 4K screenshot: PNG 8.7 MB, DIBV5 and DIB 33 MB each (75 MB).
-        let raster = 3840 * 2160 * 4;
-        let png = (ImageFormat::Png, vec![1; 8_700_000]);
-        let v5 = (ImageFormat::DibV5, vec![2; raster + 124]);
-        let dib = (ImageFormat::Dib, vec![3; raster + 40]);
-        let kept = fit_image(vec![png.clone(), v5.clone(), dib.clone()]);
-        assert_eq!(kept, vec![png.clone(), v5]);
-        // No DIBV5: the DIB is the only raster, it stays.
-        assert_eq!(fit_image(vec![png.clone(), dib.clone()]), vec![png, dib]);
-        // Small ones: all formats, as they are.
-        let small = vec![
-            (ImageFormat::Png, vec![1; 10]),
-            (ImageFormat::DibV5, vec![2; 10]),
-            (ImageFormat::Dib, vec![3; 10]),
-        ];
-        assert_eq!(fit_image(small.clone()), small);
+    fn a_picture_fits_by_dropping_copies_of_the_same_pixels() {
+        use ImageFormat::{Dib, DibV5, Png};
+        let all = vec![part(Png, 4), part(DibV5, 15), part(Dib, 15)];
+        // All fit: all go, as they are.
+        assert_eq!(fit_within(all.clone(), 34), Ok(all.clone()));
+        // Without the DIB (Windows makes it from the DIBV5).
+        assert_eq!(
+            fit_within(all.clone(), 20),
+            Ok(vec![part(Png, 4), part(DibV5, 15)])
+        );
+        // The PNG alone.
+        assert_eq!(fit_within(all.clone(), 10), Ok(vec![part(Png, 4)]));
+        // Nothing fits: what is left, without the DIB.
+        assert_eq!(fit_within(all, 3), Err(vec![part(Png, 4), part(DibV5, 15)]));
+        // No DIBV5: the DIB is the only raster, it is not dropped.
+        assert_eq!(
+            fit_within(vec![part(Png, 4), part(Dib, 15)], 10),
+            Ok(vec![part(Png, 4)])
+        );
+        assert_eq!(
+            fit_within(vec![part(Dib, 15)], 10),
+            Err(vec![part(Dib, 15)])
+        );
+    }
+
+    #[test]
+    fn pictures_over_32_mb_go_as_png_or_as_a_file() {
+        use ImageFormat::{Dib, DibV5, Png};
+        let numbered = |v: Vec<(ImageFormat, Vec<u8>)>| -> Vec<(u8, usize)> {
+            v.into_iter().map(|(f, b)| (f as u8, b.len())).collect()
+        };
+        let sent = |v| -> Vec<(u8, usize)> {
+            image_to_send(v)
+                .into_iter()
+                .map(|(f, b)| (f, b.len()))
+                .collect()
+        };
+        // 2560×1440 (PNG 4 MB, rasters 14.7 MB each): PNG and DIBV5.
+        let qhd = 2560 * 1440 * 4;
+        let png = part(Png, 4 << 20);
+        let v5 = part(DibV5, qhd + 124);
+        let dib = part(Dib, qhd + 40);
+        assert_eq!(
+            sent(vec![png.clone(), v5.clone(), dib]),
+            numbered(vec![png, v5])
+        );
+        // A 4K screenshot (PNG 8.7 MB, rasters 33 MB each): the PNG alone.
+        let uhd = 3840 * 2160 * 4;
+        let png = part(Png, 8_700_000);
+        let v5 = part(DibV5, uhd + 124);
+        let dib = part(Dib, uhd + 40);
+        assert_eq!(
+            sent(vec![png.clone(), v5.clone(), dib.clone()]),
+            numbered(vec![png])
+        );
+        // No PNG: the DIBV5 alone, over the limit — a file.
+        assert_eq!(sent(vec![v5.clone(), dib]), numbered(vec![v5]));
+        // A PNG over the limit: it alone — a file.
+        let big_png = part(Png, 40 << 20);
+        let v5 = part(DibV5, uhd + 124);
+        assert_eq!(sent(vec![big_png.clone(), v5]), numbered(vec![big_png]));
     }
 }

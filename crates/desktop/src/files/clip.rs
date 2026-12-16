@@ -250,7 +250,15 @@ impl Worker {
         }
     }
 
+    /// A picture copied here, its formats as `image_to_send` chose them:
+    /// onto the other side's clipboard; over [`CLIP_LIMIT`] (then one
+    /// format) — a file, which goes as big files go.
     pub(super) fn copy_image(&mut self, set: u32, formats: Vec<(u8, Vec<u8>)>) {
+        let bytes: usize = formats.iter().map(|(_, b)| b.len()).sum();
+        if bytes as u64 > CLIP_LIMIT {
+            self.copy_image_as_file(set, formats);
+            return;
+        }
         self.drop_old_sets(set);
         let Some(temp) = self.temp.clone() else {
             return;
@@ -284,6 +292,46 @@ impl Worker {
                 None,
             );
         }
+    }
+
+    /// A picture too big for the other side's clipboard: a file of it,
+    /// `Lumen picture <time>.png` (`.bmp` from a raster with no PNG), copied
+    /// as files are — a paste there takes it into `Downloads\Lumen`.
+    fn copy_image_as_file(&mut self, set: u32, formats: Vec<(u8, Vec<u8>)>) {
+        use crate::clipboard::ImageFormat;
+        let Some((format, bytes)) = formats.into_iter().next() else {
+            return;
+        };
+        let Some(temp) = self.temp.clone() else {
+            return;
+        };
+        let (ext, data) = match ImageFormat::from_u8(format) {
+            Some(ImageFormat::Png) => ("png", bytes),
+            Some(ImageFormat::DibV5 | ImageFormat::Dib) => match bmp_file(&bytes) {
+                Some(b) => ("bmp", b),
+                None => {
+                    eprintln!(
+                        "files: picture copied here, set {set}: not a raster that can be saved"
+                    );
+                    return;
+                }
+            },
+            None => return,
+        };
+        let dir = temp
+            .join("Lumen")
+            .join("clip-out")
+            .join(format!("{:08x}-{set}", self.run_tag));
+        let path = dir.join(format!("Lumen picture {}.{ext}", crate::log::file_stamp()));
+        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, &data)) {
+            eprintln!("files: {}: {e}", path.display());
+            return;
+        }
+        println!(
+            "files: picture copied here, set {set}: {} bytes as {ext}, over the clipboard's limit: a file",
+            data.len()
+        );
+        self.copy(set, vec![path]);
     }
 
     /// The other side copied set `set`: `expected` transfers make it.
@@ -480,6 +528,47 @@ impl Worker {
     }
 }
 
+/// A `.bmp` file of a clipboard DIB (`CF_DIB` or `CF_DIBV5`): the DIB as it
+/// is, after a `BITMAPFILEHEADER` that says where its pixels start (after
+/// the header, the masks of a 40-byte one with bit fields, the colour
+/// table). `None`: not a DIB.
+fn bmp_file(dib: &[u8]) -> Option<Vec<u8>> {
+    let u32_at = |at: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(dib.get(at..at + 4)?.try_into().ok()?))
+    };
+    let header = u32_at(0)? as usize;
+    let bits = u16::from_le_bytes(dib.get(14..16)?.try_into().ok()?);
+    let compression = u32_at(16)?;
+    let used = u32_at(32)? as usize;
+    if !matches!(header, 40 | 52 | 56 | 108 | 124) {
+        return None;
+    }
+    // BI_BITFIELDS: 3 masks; BI_ALPHABITFIELDS: 4.
+    let masks = match (header, compression) {
+        (40, 3) => 12,
+        (40, 6) => 16,
+        _ => 0,
+    };
+    let colors = if used > 0 {
+        used
+    } else if bits <= 8 {
+        1 << bits
+    } else {
+        0
+    };
+    let pixels = header + masks + colors * 4;
+    if pixels > dib.len() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(14 + dib.len());
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&((14 + dib.len()) as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&((14 + pixels) as u32).to_le_bytes());
+    out.extend_from_slice(dib);
+    Some(out)
+}
+
 /// A picture's formats as they came (read back from their files).
 fn image_formats(parts: &[(Purpose, String, PathBuf)]) -> Vec<(u8, Vec<u8>)> {
     let mut formats = Vec::new();
@@ -492,4 +581,58 @@ fn image_formats(parts: &[(Purpose, String, PathBuf)]) -> Vec<(u8, Vec<u8>)> {
         }
     }
     formats
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bmp_file;
+
+    fn dib(header: u32, bits: u16, compression: u32, used: u32, rest: usize) -> Vec<u8> {
+        let mut d = Vec::new();
+        d.extend_from_slice(&header.to_le_bytes());
+        d.extend_from_slice(&2i32.to_le_bytes());
+        d.extend_from_slice(&2i32.to_le_bytes());
+        d.extend_from_slice(&1u16.to_le_bytes());
+        d.extend_from_slice(&bits.to_le_bytes());
+        d.extend_from_slice(&compression.to_le_bytes());
+        d.resize(32, 0);
+        d.extend_from_slice(&used.to_le_bytes());
+        d.resize(header as usize + rest, 0xAB);
+        d
+    }
+
+    /// Where the pixels start, as the file header says.
+    fn pixels_at(bmp: &[u8]) -> u32 {
+        u32::from_le_bytes(bmp[10..14].try_into().unwrap())
+    }
+
+    #[test]
+    fn a_dib_becomes_a_bmp_file_byte_for_byte() {
+        // 32 bit, no table: the pixels right after the header.
+        let d = dib(40, 32, 0, 0, 16);
+        let bmp = bmp_file(&d).unwrap();
+        assert_eq!(&bmp[..2], b"BM");
+        assert_eq!(u32::from_le_bytes(bmp[2..6].try_into().unwrap()), 14 + 56);
+        assert_eq!(pixels_at(&bmp), 14 + 40);
+        assert_eq!(&bmp[14..], &d[..]);
+        // A V5 header: its masks inside it.
+        assert_eq!(
+            pixels_at(&bmp_file(&dib(124, 32, 3, 0, 16)).unwrap()),
+            14 + 124
+        );
+        // A 40-byte header with bit fields: three masks after it.
+        assert_eq!(
+            pixels_at(&bmp_file(&dib(40, 32, 3, 0, 28)).unwrap()),
+            14 + 52
+        );
+        // 8 bit: a table of 256 colours.
+        assert_eq!(
+            pixels_at(&bmp_file(&dib(40, 8, 0, 0, 1024 + 4)).unwrap()),
+            14 + 40 + 1024
+        );
+        // Not a DIB, or cut short.
+        assert_eq!(bmp_file(&dib(12, 32, 0, 0, 30)), None);
+        assert_eq!(bmp_file(&dib(40, 8, 0, 0, 10)), None);
+        assert_eq!(bmp_file(&[1, 2, 3]), None);
+    }
 }

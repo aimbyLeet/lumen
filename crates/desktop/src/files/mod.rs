@@ -750,6 +750,58 @@ mod tests {
     /// The owner's host, 2026-10-29: a session opened on the lock screen, the
     /// password typed in it, then a copy: the place was not asked again, the
     /// file was opened as SYSTEM, and the network share refused it.
+    /// A picture over the clipboard's limit goes as a big file: a mark
+    /// there, a PNG file here that a paste there fetches; a small one goes
+    /// at once, onto the clipboard there.
+    #[test]
+    fn a_picture_over_the_limit_goes_as_a_file() {
+        let dir = test_dir("big-picture");
+        let (mut w, msgs, _) = attached(&dir);
+        let png = vec![0x89u8; CLIP_LIMIT as usize + 1];
+        w.command(Cmd::CopyImage {
+            set: 1,
+            formats: vec![(1, png.clone())],
+        });
+        {
+            let m = msgs.lock().unwrap();
+            assert!(
+                matches!(
+                    &m[..],
+                    [FileMsg::Copied {
+                        set: 1,
+                        files: 1,
+                        big: true,
+                        name,
+                        ..
+                    }] if name.starts_with("Lumen picture ") && name.ends_with(".png")
+                ),
+                "a mark there, nothing offered yet: {m:?}"
+            );
+        }
+        let (path, _) = w.big_out[&1][0].clone();
+        assert_eq!(std::fs::read(&path).unwrap(), png, "the PNG as it is");
+        // A paste there: the file goes, into the downloads there.
+        w.command(Cmd::Msg(FileMsg::Fetch { set: 1 }));
+        assert!(
+            msgs.lock()
+                .unwrap()
+                .iter()
+                .any(|m| matches!(m, FileMsg::Offer { .. }))
+        );
+        // A small one: onto the clipboard there at once.
+        msgs.lock().unwrap().clear();
+        w.command(Cmd::CopyImage {
+            set: 2,
+            formats: vec![(1, vec![0x89; 1000])],
+        });
+        assert!(matches!(
+            &msgs.lock().unwrap()[0],
+            FileMsg::CopiedImage { set: 2, formats: 1 }
+        ));
+        drop(w);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_copy_after_a_sign_in_acts_for_the_signed_in_user() {
         let dir = test_dir("signed-in");

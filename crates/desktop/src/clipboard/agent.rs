@@ -41,13 +41,18 @@ fn write_frame(w: &mut impl Write, kind: u8, id: u32, body: &[u8]) -> std::io::R
 /// broken). A frame longer than [`FRAME_LIMIT`] is read past: `SKIPPED`,
 /// its length as the id — the pipe goes on.
 fn read_frame(r: &mut impl Read) -> Option<(u8, u32, Vec<u8>)> {
+    read_frame_within(r, FRAME_LIMIT)
+}
+
+/// [`read_frame`] with the longest frame taken given.
+fn read_frame_within(r: &mut impl Read, limit: usize) -> Option<(u8, u32, Vec<u8>)> {
     let mut len = [0u8; 4];
     r.read_exact(&mut len).ok()?;
     let len = u32::from_le_bytes(len) as usize;
     if len < 5 {
         return None;
     }
-    if len > FRAME_LIMIT {
+    if len > limit {
         let skipped = std::io::copy(&mut r.take(len as u64), &mut std::io::sink()).ok()?;
         return (skipped == len as u64).then_some((frame::SKIPPED, len as u32, Vec::new()));
     }
@@ -308,36 +313,44 @@ mod tests {
 
     #[test]
     fn a_frame_too_long_is_skipped_and_the_pipe_goes_on() {
+        const LIMIT: usize = 1000;
         let mut pipe = Vec::new();
-        let big = vec![7u8; FRAME_LIMIT];
+        let big = vec![7u8; LIMIT];
         write_frame(&mut pipe, frame::CHANGE, 0, &big).unwrap();
         write_frame(&mut pipe, frame::DONE, 5, &[1]).unwrap();
         let mut r = pipe.as_slice();
         assert_eq!(
-            read_frame(&mut r),
-            Some((frame::SKIPPED, (FRAME_LIMIT + 5) as u32, vec![]))
+            read_frame_within(&mut r, LIMIT),
+            Some((frame::SKIPPED, (LIMIT + 5) as u32, vec![]))
         );
-        assert_eq!(read_frame(&mut r), Some((frame::DONE, 5, vec![1])));
-        assert_eq!(read_frame(&mut r), None, "closed");
+        assert_eq!(
+            read_frame_within(&mut r, LIMIT),
+            Some((frame::DONE, 5, vec![1]))
+        );
+        assert_eq!(read_frame_within(&mut r, LIMIT), None, "closed");
         // Cut short: closed, not skipped.
         let mut cut = Vec::new();
         write_frame(&mut cut, frame::CHANGE, 0, &big).unwrap();
-        cut.truncate(1000);
-        assert_eq!(read_frame(&mut cut.as_slice()), None);
+        cut.truncate(500);
+        assert_eq!(read_frame_within(&mut cut.as_slice(), LIMIT), None);
     }
 
     #[test]
-    fn a_4k_copy_reaches_the_host_without_its_dib() {
+    fn a_4k_copy_reaches_the_host_whole() {
+        // 75 MB: all three formats pass the pipe (the session fits it later).
         let raster = 3840 * 2160 * 4;
         let png = (ImageFormat::Png, vec![1; 8_700_000]);
         let v5 = (ImageFormat::DibV5, vec![2; raster + 124]);
         let dib = (ImageFormat::Dib, vec![3; raster + 40]);
-        let seen = as_the_host_sees(Content::Image(vec![png.clone(), v5.clone(), dib]));
-        let seen = seen.expect("a picture");
-        assert!(encode_content(&seen).len() + 5 <= FRAME_LIMIT);
-        assert_eq!(seen, Content::Image(vec![png, v5]));
-        // Nothing that fits: nothing goes.
-        let huge = (ImageFormat::Dib, vec![0; IMAGE_LIMIT + 1]);
-        assert_eq!(as_the_host_sees(Content::Image(vec![huge])), None);
+        let all = Content::Image(vec![png, v5, dib]);
+        let seen = as_the_host_sees(all.clone()).expect("a picture");
+        assert_eq!(seen, all);
+        let mut pipe = Vec::new();
+        write_frame(&mut pipe, frame::CHANGE, 0, &encode_content(&seen)).unwrap();
+        let (kind, _, body) = read_frame(&mut pipe.as_slice()).expect("taken");
+        assert_eq!((kind, decode_content(&body)), (frame::CHANGE, Some(all)));
     }
+
+    // A picture of IMAGE_LIMIT and its encoding fit a frame.
+    const _: () = assert!(IMAGE_LIMIT + 64 <= FRAME_LIMIT);
 }

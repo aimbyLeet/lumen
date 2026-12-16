@@ -67,6 +67,10 @@ with its date. UI strings are quoted in their English form.
   matter more than video; the file speed cap is on the server (100 Mbit/s). The files switch is only in the admin (global and per client),
   it does not affect text and pictures. A host without a logged-in user does not transfer files. Version 0.3.3 (0.3.0 + polishing
   after the owner's check, protocol v9).
+  Pictures (decided 2026-12-16): ≤ 32 MB with all their formats — onto the clipboard as they are; more — without
+  `CF_DIB` when there is `CF_DIBV5` (Windows makes one from the other), then the PNG alone (a 4K screenshot); a PNG
+  over 32 MB (or no PNG and a raster over it) — a file `Lumen picture <time>.png` (`.bmp`), like big files: into
+  `Downloads\Lumen` on Ctrl+V there. Formats kept go byte for byte, never re-encoded.
 - **Virtual monitors** (decided 2026-10-29): the driver is a separate
   repository **Lumen VDD** (https://github.com/aimbyLeet/lumen-vdd; its signed release package is vendored in
   `third_party/lumen-vdd/`), installed as an option of the host installer (without it the behavior is as before; the installer without

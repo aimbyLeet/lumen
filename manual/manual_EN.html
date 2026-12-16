@@ -626,7 +626,10 @@ checks the server at once; in a local network it shows the certificate's fingerp
   after connecting goes across: the clipboard's earlier contents stay on their machine. Your text goes to the remote
   machine only while the video window is in front: what you copy in other programs (a password, say) stays with you
   until you switch to the video window. <b>Pictures</b> in the clipboard (an area from Photoshop, a screenshot) go
-  across the same way, byte for byte, up to 32 MB.</li>
+  across the same way, byte for byte, up to 32 MB. A bigger one (a 4K screenshot is about 75 MB with all its formats)
+  goes as its PNG alone: still a picture, the same pixels, though an old program that takes only an uncompressed
+  picture will not paste it. If even the PNG is over 32 MB, the picture comes as a large file does: Ctrl+V on the
+  other machine saves it as <code>Lumen picture &lt;date&gt;.png</code> into the Downloads\Lumen folder.</li>
   <li><b>Files and folders</b> — through the clipboard too, both ways: copy them (Ctrl+C) on one machine and paste
   (Ctrl+V) on the other. There is no drag and drop.
     <ul>

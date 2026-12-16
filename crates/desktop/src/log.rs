@@ -41,7 +41,7 @@ fn local_time() -> String {
 }
 
 /// `YYYY-MM-DD-HH-MM-SS` of the local clock.
-fn file_stamp() -> String {
+pub(crate) fn file_stamp() -> String {
     let t = local_clock();
     format!(
         "{:04}-{:02}-{:02}-{:02}-{:02}-{:02}",

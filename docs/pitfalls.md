@@ -208,13 +208,15 @@ the most dangerous ones are in `AGENTS.md`. A new trap goes here, briefly: sympt
 - **A SYSTEM process does not see in the clipboard what was put there through OLE** (`OleSetClipboard`: Explorer files — always,
   text — from some programs): only the `DataObject` format. What was put with plain
   `SetClipboardData` is visible. Therefore the host clipboard goes through a helper running as the user.
-- **The `clip-agent` pipe takes a frame of 65 MB at most; a 4K picture with all its formats is 75 MB** (PNG ~9 MB,
-  `CF_DIBV5` and `CF_DIB` 33 MB each). Up to 0.9.2 such a frame made the host drop the pipe ("the clip-agent is gone"),
-  and the session went on without a clipboard until a reconnect (a user's logs, 2026-12-15). One copy is often seen
-  twice (the first look finds only some formats). The helper now fits a picture before sending it (`fit_image`: without
-  `CF_DIB` when there is `CF_DIBV5`, Windows makes one from the other; then the PNG alone). A frame too long is read past,
-  not fatal, and a helper that is gone is started again by the host (`HostClipboard::keep_agent`). Check:
-  `lumen-host clip-probe --agent` (touches this machine's clipboard).
+- **A 4K picture with all its formats is 75 MB** (PNG ~9 MB, `CF_DIBV5` and `CF_DIB` 33 MB each). Up to 0.9.2 the
+  `clip-agent` pipe took 65 MB at most: such a frame made the host drop the pipe ("the clip-agent is gone"), and the
+  session went on without a clipboard until a reconnect (a user's logs, 2026-12-15). Now the pipe takes 257 MB
+  (`IMAGE_LIMIT`, an 8K picture fitted by `fit_image`), a frame too long is read past, not fatal, and a helper that
+  is gone is started again by the host (`HostClipboard::keep_agent`). What goes to the other side is fitted to 32 MB
+  by `image_to_send` (decisions: pictures). Check: `lumen-host clip-probe --agent` (touches this machine's clipboard).
+- **A copy was read while the program still put its formats** (up to 0.9.2: the formats were looked at before the
+  clipboard was opened): the first look found some of them, the next format read as a second copy — the picture went
+  twice. The formats and the sequence number are taken with the clipboard open (`formats::read`).
 - **The host (SYSTEM on behalf of the user) does not see the user's network drive letters**: `Z:\…` — "The system cannot find
   the path specified" (os error 3), although Explorer sees it. The `clip-agent` helper translates
   such paths into `\\server\share\…` (`desktop::netpath`). But the network path with the `WTSQueryUserToken` token also gives "Access

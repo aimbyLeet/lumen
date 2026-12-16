@@ -162,28 +162,43 @@ pub fn probe() -> Result<()> {
     if !(written && seen.contains(&text) && up.contains(&files)) {
         bail!("the helper does not pass the clipboard");
     }
-    // A 4K picture with all three formats (75 MB, more than a pipe frame):
-    // it comes without its DIB, and the helper is still there after it.
+    // A 4K picture with all three formats (75 MB): through whole, once (not
+    // again as each format goes on); the helper is still there after it; to
+    // the client it goes as its PNG alone (over 32 MB with them all).
     let picture = probe_4k_picture();
     local.set(picture);
     std::thread::sleep(Duration::from_millis(1500));
-    let formats: Vec<Vec<ImageFormat>> = board
+    let pictures: Vec<Vec<(ImageFormat, Vec<u8>)>> = board
         .changes()
         .into_iter()
         .filter_map(|c| match c {
-            Content::Image(parts) => Some(parts.into_iter().map(|(f, _)| f).collect()),
+            Content::Image(parts) => Some(parts),
             _ => None,
         })
         .collect();
+    let formats: Vec<Vec<ImageFormat>> = pictures
+        .iter()
+        .map(|p| p.iter().map(|(f, _)| *f).collect())
+        .collect();
     println!("a 4K picture through the helper: formats {formats:?}");
+    let to_client: Vec<Vec<u8>> = pictures
+        .into_iter()
+        .map(|p| {
+            desktop::clipboard::image_to_send(p)
+                .into_iter()
+                .map(|(f, _)| f)
+                .collect()
+        })
+        .collect();
+    println!("to the client (format numbers): {to_client:?}");
     let after = Content::Text("lumen clip-agent: after the 4K picture".into());
     let alive = !board.is_gone() && board.set(after);
     println!(
         "the helper after it: {}",
         if alive { "here" } else { "GONE" }
     );
-    // Seen once (not again as each format goes on), without the DIB.
-    if formats != [vec![ImageFormat::Png, ImageFormat::DibV5]] || !alive {
+    let all = vec![ImageFormat::Png, ImageFormat::DibV5, ImageFormat::Dib];
+    if formats != [all] || to_client != [vec![ImageFormat::Png as u8]] || !alive {
         bail!("a 4K picture does not pass the helper");
     }
     // A helper that never comes: given up on, not waited for forever.
