@@ -215,6 +215,9 @@ impl NetLoop {
             }
             self.deliver();
             for msg in self.shared.requests.try_iter().collect::<Vec<_>>() {
+                if let ControlMessage::RequestCursorShape { id } = msg {
+                    self.r.want_cursor_shape(id);
+                }
                 self.send(&msg, false);
             }
             self.share.clipboard_sets(&mut self.checks.pastes);

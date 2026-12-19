@@ -326,6 +326,70 @@ fn shuffled_datagrams_and_cursor_stream() {
     }
 }
 
+fn shape(p: &mut Packetizer, id: u32) -> Vec<Vec<u8>> {
+    let mut d = Vec::new();
+    let data = payload(4113, u64::from(id));
+    p.packetize(
+        PacketKind::CursorShape,
+        0,
+        id,
+        Flags::empty(),
+        0,
+        &data,
+        &mut d,
+    )
+    .unwrap();
+    d
+}
+
+#[test]
+fn a_cursor_shape_asked_for_again_is_delivered_again() {
+    let mut p = Packetizer::new(FecConfig::default(), SESSION).unwrap();
+    let mut r = Reassembler::new(SESSION, TIMEOUT);
+    let now = Instant::now();
+    for id in 1..=9 {
+        assert_eq!(feed(&mut r, now, &shape(&mut p, id)).len(), 1);
+    }
+    // Not asked for: stale.
+    assert!(feed(&mut r, now, &shape(&mut p, 1)).is_empty());
+    r.want_cursor_shape(1);
+    r.want_cursor_shape(3);
+    for id in [1, 3] {
+        let out = feed(&mut r, now, &shape(&mut p, id));
+        assert_eq!(out.len(), 1);
+        assert_eq!(complete(&out[0]).frame, id);
+        assert_eq!(complete(&out[0]).data, payload(4113, u64::from(id)));
+        // Once per request.
+        assert!(feed(&mut r, now, &shape(&mut p, id)).is_empty());
+    }
+    // The new ones go on from where they were, with no losses reported.
+    let out = feed(&mut r, now, &shape(&mut p, 10));
+    assert_eq!(out.len(), 1);
+    assert_eq!(complete(&out[0]).frame, 10);
+    assert_eq!(r.stats().frames_lost, 0);
+}
+
+#[test]
+fn a_shape_asked_for_again_and_lost_does_not_turn_the_order_back() {
+    let mut p = Packetizer::new(FecConfig::default(), SESSION).unwrap();
+    let mut r = Reassembler::new(SESSION, TIMEOUT);
+    let now = Instant::now();
+    for id in 1..=9 {
+        feed(&mut r, now, &shape(&mut p, id));
+    }
+    r.want_cursor_shape(2);
+    assert!(feed(&mut r, now, &shape(&mut p, 2)[..1]).is_empty());
+    let later = now + TIMEOUT + Duration::from_millis(1);
+    let mut out = Vec::new();
+    r.expire(later, &mut out);
+    assert!(out.is_empty());
+    assert!(feed(&mut r, later, &shape(&mut p, 5)).is_empty());
+    // Still wanted: the next copy is taken.
+    assert_eq!(feed(&mut r, later, &shape(&mut p, 2)).len(), 1);
+    assert_eq!(feed(&mut r, later, &shape(&mut p, 10)).len(), 1);
+    assert_eq!(r.stats().frames_lost, 0);
+}
+
 #[test]
 fn foreign_session_and_inconsistent_fragments() {
     let mut p = Packetizer::new(FecConfig::default(), SESSION).unwrap();

@@ -246,6 +246,9 @@ the most dangerous ones are in `AGENTS.md`. A new trap goes here, briefly: sympt
   jumps between the current position and the one an RTT behind — a "trail"; `pointer_position`). Inverting pixels
   (I-beam) are drawn with a real inversion (blend INV_DEST_COLOR). The client's system cursor was tried and rejected by the owner;
   Windows reads a 32-bit image as a color cursor with a mask — `DrawIconEx` does not show this.
+- Cursor shapes: the host and the client each keep the last 8 by use, and the host sends a known one by id only. The
+  lists can still part, so the client asks for a missing shape, and it comes under its **old id**: the `Reassembler`
+  drops old ids as stale unless told (`want_cursor_shape`). In 0.9.3 it was not told: the pointer vanished until a reconnect.
 - The client shader quantizes itself and writes `code / 1023`: the float → UNORM10 conversion in D3D allows
   an error, while an integer value converts exactly.
 - Swapchain: `DXGI_SCALING_NONE` + the color space `RGB_FULL_G22_NONE_P709`; there is no 8-bit path

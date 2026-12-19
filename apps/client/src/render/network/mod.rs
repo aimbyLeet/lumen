@@ -265,6 +265,7 @@ impl NetworkVideo {
                 host_pointer: None,
                 local_pointer: None,
                 shape_requested: None,
+                shape_missing: None,
                 drawn_at: None,
                 local_moved: false,
             },
@@ -419,6 +420,7 @@ impl NetworkVideo {
                     self.last_frame = Instant::now();
                     self.pointer.host_pointer = None;
                     self.pointer.shape_requested = None;
+                    self.pointer.shape_missing = None;
                 }
                 Ok(Err(e)) if (rc.permanent)(&e) => return Err(e.context("cannot reconnect")),
                 Ok(Err(e)) => {

@@ -31,6 +31,9 @@ pub(super) struct Pointer {
     /// Last local mouse position over the window and when it was seen.
     pub(super) local_pointer: Option<(i32, i32, std::time::Instant)>,
     pub(super) shape_requested: Option<std::time::Instant>,
+    /// The shape the pointer cannot be drawn without, since when, and whether
+    /// the log has it.
+    pub(super) shape_missing: Option<(u32, std::time::Instant, bool)>,
     /// Where the pointer was drawn last (hotspot) and with which shape.
     pub(super) drawn_at: Option<(i32, i32, u32)>,
     /// The local mouse moved since the last `update`.
@@ -59,6 +62,9 @@ impl NetworkVideo {
                     visible,
                     shape_id,
                 } => {
+                    // Every use counts, drawn or not: the host keeps its
+                    // shapes in the order of use, and ours must go the same.
+                    self.pointer.cursor.select(shape_id);
                     let changed = self.pointer.host_pointer.is_none_or(|(hx, hy, hv, hs, _)| {
                         (hx, hy, hv, hs) != (x, y, visible, shape_id)
                     });
@@ -145,8 +151,10 @@ impl NetworkVideo {
                     .request(ControlMessage::RequestCursorShape { id: shape_id });
                 self.pointer.shape_requested = Some(std::time::Instant::now());
             }
+            self.note_missing_shape(shape_id);
             return;
         }
+        self.pointer.shape_missing = None;
         if !visible {
             return;
         }
@@ -157,6 +165,20 @@ impl NetworkVideo {
         };
         self.pointer.cursor.draw(ctx, rtv, x, y);
         self.pointer.drawn_at = Some((x, y, shape_id));
+    }
+
+    /// Logs, once, a shape asked for that has not come for a second: the
+    /// pointer is invisible meanwhile.
+    fn note_missing_shape(&mut self, id: u32) {
+        match &mut self.pointer.shape_missing {
+            Some((missing, since, logged)) if *missing == id => {
+                if !*logged && since.elapsed() > std::time::Duration::from_secs(1) {
+                    *logged = true;
+                    eprintln!("cursor shape {id} asked for, not here in 1 s: no pointer drawn");
+                }
+            }
+            m => *m = Some((id, std::time::Instant::now(), false)),
+        }
     }
 
     /// A picture pixel whose exact codes are known after `render` (cursor

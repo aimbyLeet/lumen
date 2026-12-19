@@ -338,8 +338,13 @@ pub struct Reassembler {
     timeout: Duration,
     video: [Stream; protocol::MAX_STREAMS as usize],
     cursor: Stream,
+    /// Cursor shapes asked for again: taken although their ids are old.
+    wanted_shapes: Vec<u32>,
     stats: ReassemblyStats,
 }
+
+/// Cursor shapes awaited at once at most (the oldest request is forgotten).
+const MAX_WANTED_SHAPES: usize = 8;
 
 impl Reassembler {
     /// `timeout`: an incomplete frame older than this is declared lost.
@@ -349,6 +354,7 @@ impl Reassembler {
             timeout,
             video: Default::default(),
             cursor: Stream::default(),
+            wanted_shapes: Vec::new(),
             stats: ReassemblyStats::default(),
         }
     }
@@ -371,6 +377,18 @@ impl Reassembler {
         if let Some(s) = self.video.get_mut(usize::from(stream)) {
             *s = Stream::default();
         }
+    }
+
+    /// Cursor shape `id` was asked for again: the host sends it under its old
+    /// id, which is delivered once more instead of being dropped as stale.
+    pub fn want_cursor_shape(&mut self, id: u32) {
+        if self.wanted_shapes.contains(&id) {
+            return;
+        }
+        if self.wanted_shapes.len() == MAX_WANTED_SHAPES {
+            self.wanted_shapes.remove(0);
+        }
+        self.wanted_shapes.push(id);
     }
 
     /// Feeds one decrypted fragment datagram (header already parsed). Completed
@@ -420,8 +438,9 @@ impl Reassembler {
         }
         let keyframe = header.flags.contains(Flags::KEYFRAME);
         let recovery = header.flags.contains(Flags::RECOVERY);
+        let wanted = kind == PacketKind::CursorShape && self.wanted_shapes.contains(&f.frame);
         let (stream, stats) = self.stream(kind, sid);
-        if stream.next.is_some_and(|n| f.frame < n) {
+        if !wanted && stream.next.is_some_and(|n| f.frame < n) {
             stats.stale += 1;
             return Ok(());
         }
@@ -502,6 +521,9 @@ impl Reassembler {
         frame: u32,
         out: &mut Vec<Delivery>,
     ) -> Result<(), DecodeError> {
+        if kind == PacketKind::CursorShape {
+            self.wanted_shapes.retain(|&id| id != frame);
+        }
         let (stream, stats) = self.stream(kind, sid);
         let p = stream
             .partial
@@ -516,9 +538,11 @@ impl Reassembler {
         }
         data.truncate(p.total_len as usize);
 
-        let lost = report_gap(stream, kind, sid, frame, out);
-        stream.next = Some(frame + 1);
-        stats.frames_lost += lost;
+        // A shape asked for again is behind the others: their order stays.
+        if stream.next.is_none_or(|n| frame >= n) {
+            stats.frames_lost += report_gap(stream, kind, sid, frame, out);
+            stream.next = Some(frame + 1);
+        }
         stats.frames_complete += 1;
         stats.frames_recovered += u64::from(p.recovered);
         out.push(Delivery::Complete(Payload {
@@ -557,7 +581,8 @@ impl Reassembler {
                 continue;
             };
             let lost = report_gap(stream, kind, sid, last + 1, out);
-            stream.next = Some(last + 1);
+            // Not back: a shape asked for again may be the one that expired.
+            stream.next = stream.next.max(Some(last + 1));
             stats.frames_lost += lost;
         }
     }
