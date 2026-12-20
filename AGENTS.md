@@ -58,6 +58,8 @@ files, release scripts), `third_party/lumen-vdd/` (the signed driver package).
 
 - **Iteratively, step by step.** Before a step: what is done and a measurable acceptance criterion. A step is done
   only when checked. Commit after each step; do not push, branch, merge, tag or release unless asked.
+- Documents change with the code: a commit that changes behavior, a module or a command also updates its document in
+  `docs/` (and the manual, if users see it), and this file when its summary is affected.
 - Before larger architectural changes, propose a short plan and wait for an answer.
 - Measurements (ΔE, bitrate, latency) — in numbers. Say honestly what was checked on hardware and what was only
   compiled; two-machine checks need a human.
