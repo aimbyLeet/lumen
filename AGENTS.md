@@ -38,7 +38,8 @@ files, release scripts), `third_party/lumen-vdd/` (the signed driver package).
   one session per machine; `Ctrl+Alt+Shift+Del` → Ctrl+Alt+Del. After a session Windows locks (window closed — at
   once, connection lost — after 10 s), unless `keep_unlocked`.
 - **Clipboard:** text both ways, up to 1 MB; files and pictures only by Ctrl+C → Ctrl+V (≤ 32 MB as clipboard, larger —
-  into `Downloads\Lumen`); the switch and the speed cap are in the admin panel.
+  into `Downloads\Lumen`, and once there onto that side's clipboard; a picture over 32 MB goes as its PNG first); the
+  switch and the speed cap are in the admin panel.
 - **Monitors:** virtual monitors through Lumen VDD (prebuilt in `third_party/lumen-vdd`, source
   https://github.com/aimbyLeet/lumen-vdd); a client gets at most 3 monitors; hosts without monitors are supported.
 - **UI:** React; Lumen Host and Lumen Client are Tauri v2 apps (identifiers `io.github.aimbyleet.lumen.host` /
